@@ -49,6 +49,12 @@ DRIVER = 'import runpy, sys, os\n'
 def main():
     pbs, wheel, out = sys.argv[1:]
     windows = os.path.exists(os.path.join(pbs, 'install', 'python.exe'))
+    # modulefinder compiles the distribution's (3.12) standard library with this Python: an older
+    # one cannot parse parts of it (typing.py uses 3.12's generic class syntax) and leaves those
+    # modules out without an error (the Windows release of v0.0.2-beta lacked typing and traceback)
+    if sys.version_info < (3, 12):
+        sys.exit('host/mkpyruntime.py needs Python 3.12 or newer to read the 3.12 standard library '
+                 '(this is %d.%d; for the Windows build set PY_RUN)' % sys.version_info[:2])
     os.makedirs(out, exist_ok=True)
     pylib = os.path.join(out, 'pylib')
     with zipfile.ZipFile(wheel) as z:
@@ -60,6 +66,14 @@ def main():
     stdroot = os.path.join(pbs, 'install', 'Lib') if windows else os.path.dirname(os.__file__)
     mf = modulefinder.ModuleFinder(path=[RECOMP, pylib] + ([stdroot] if windows else sys.path[1:]))
     mf.run_script(driver)
+    # a standard library module that exists but could not be read would be missing at run time
+    def in_stdlib(name):
+        base = os.path.join(stdroot, *name.split('.'))
+        return os.path.isfile(base + '.py') or os.path.isfile(os.path.join(base, '__init__.py'))
+    unread = sorted(n for n in mf.badmodules if in_stdlib(n))
+    if unread:
+        sys.exit('host/mkpyruntime.py: modulefinder could not read these standard library modules: '
+                 + ', '.join(unread))
     # (Windows: the built-in modules are python312.dll's; the ones found here have no file)
     builtin_avail = set() if windows else set(sys.builtin_module_names)
     builtins = BOOTSTRAP | USED

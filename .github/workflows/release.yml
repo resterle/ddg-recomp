@@ -65,6 +65,9 @@ jobs:
         with:
           path: recomp/build/release-cache-win
           key: release-windows-x64-${{ hashFiles('recomp/windows/build-release.sh') }}
+      - uses: actions/setup-python@v5     # host/mkpyruntime.py reads the bundled 3.12 standard library
+        with:                             # (ubuntu-22.04's python3 is 3.10)
+          python-version: '3.12'
       - name: Build
         run: sh recomp/windows/build-release.sh
         env:
