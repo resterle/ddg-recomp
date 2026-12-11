@@ -30,12 +30,14 @@ OUTSIDE_PROBE = {0x40b330, 0x477cc4, 0x475336,
 def callback_candidate(pe, target):
     code = pe.sections[0]
     return (code['va'] < target < code['va'] + len(code['raw'])
-            and target % 16 == 0 and pe.read(target - 1, 1) in (b'\x90', b'\xcc', b'\xc3'))
+            and target % 16 == 0
+            and (pe.read(target - 1, 1) in (b'\x90', b'\xcc', b'\xc3')
+                 or code['va'] <= pe.u32(target - 4) < target))
 
 
 def generate(pe, out):
     native = {WINDOW: "probe_window", GRAPHICS: "probe_graphics", MESSAGE_LOOP: "game_loop",
-              0x412100: "dma_chain", 0x4129f0: "swap_draw_env",
+              0x407100: "frame_due", 0x412100: "dma_chain", 0x4129f0: "swap_draw_env",
               0x409f70: "texture_load", 0x40a020: "texture_unload", 0x40a350: "texture_update",
               0x40f6b0: "model_register", 0x40f7c0: "model_unregister"}
     roots = {pe.entry, SOUND_TERM, 0x4014e0, 0x401470, 0x405540, 0x414ef0} | SOUND_WORKERS
@@ -68,7 +70,7 @@ def generate(pe, out):
             body, instructions = lifter.function(addr)
             # Game tasks and RPC callbacks often only occur as pointer immediates.
             for instruction in instructions.values():
-                if instruction.mnemonic not in ('mov', 'push'):
+                if instruction.mnemonic not in ('mov', 'push', 'and'):
                     continue
                 op = instruction.operands[-1]
                 if op.type == X86_OP_IMM:

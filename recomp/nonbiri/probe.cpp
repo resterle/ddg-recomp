@@ -79,6 +79,9 @@ extern "C" void probe_graphics(void)
 
 extern "C" uint8_t g_asyncKeys[256];
 
+// The SDL loop paces each guest tick. The original flip path asks whether to draw it.
+extern "C" void frame_due(void) { RT_RETURN(1, 0); }
+
 extern "C" void game_loop(void)
 {
     const char *speed = getenv("RECOMP_TICK_HZ");
