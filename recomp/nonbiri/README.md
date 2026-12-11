@@ -21,6 +21,8 @@ Select 入門編 for a guided run or 運転乗務 for regular service. The first
 
 With the default Keyboard A layout, Q and W operate the doors. Close both when prompted and wait for the cab indicator to light. Hold Left to release brake pressure, then tap Down to add one power notch at a time. Tap Up to reduce power. Hold Right to apply the brake and release the key to hold the pressure. Enter announces the next stop, Space sounds the horn and V changes the view.
 
+The host skips DirectShow movies, including the clip requested after the last stop.
+
 ## Startup addresses
 
 | Guest address | Role |

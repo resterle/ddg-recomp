@@ -37,7 +37,7 @@ def callback_candidate(pe, target):
 
 def generate(pe, out):
     native = {WINDOW: "probe_window", GRAPHICS: "probe_graphics", MESSAGE_LOOP: "game_loop",
-              0x407100: "frame_due", 0x412100: "dma_chain", 0x4129f0: "swap_draw_env",
+              0x406160: "open_movie", 0x407100: "frame_due", 0x412100: "dma_chain", 0x4129f0: "swap_draw_env",
               0x409f70: "texture_load", 0x40a020: "texture_unload", 0x40a350: "texture_update",
               0x40f6b0: "model_register", 0x40f7c0: "model_unregister"}
     roots = {pe.entry, SOUND_TERM, 0x4014e0, 0x401470, 0x405540, 0x414ef0} | SOUND_WORKERS

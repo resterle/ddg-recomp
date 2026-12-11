@@ -77,6 +77,15 @@ extern "C" void probe_graphics(void)
     RT_RETURN(1, 0);  // cdecl: WinMain removes the HWND
 }
 
+// The movie task waits on its caller-owned completion flag, then tests the
+// DirectShow object. A completed open with a null object takes its skip path.
+extern "C" void open_movie(void)
+{
+    WR32(0x605df4, 0);
+    if (ARG(1)) WR32(ARG(1), 1);
+    RT_RETURN(0, 0);
+}
+
 extern "C" uint8_t g_asyncKeys[256];
 
 // The SDL loop paces each guest tick. The original flip path asks whether to draw it.
