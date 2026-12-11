@@ -1,6 +1,6 @@
-# Ryojohen startup probe
+# Densha de GO! Ryojohen on Linux
 
-This Linux developer target runs the Ryojohen executable through its original CRT, WinMain and game task scheduler. The SDL renderer displays the game's title screen and menus. The default keyboard layout uses Enter to confirm, Escape to return and the arrow keys to navigate.
+This Linux developer target runs the Ryojohen executable through its original CRT, WinMain and game task scheduler. The SDL renderer draws the menus, tram, trackside scenery, signals and cab instruments. Use the arrow keys to navigate menus, Enter to confirm and Escape to return.
 
 From the repo root, with Clang and Clang++, the SDL3 headers and library, a Vulkan-capable display, and Python with the pinned Capstone dependency, run
 
@@ -14,6 +14,12 @@ python3 recomp/nonbiri/startup.py "$game/nonbiri.exe" "$out"
 For a headless run with Mesa software Vulkan, set `SDL_VIDEODRIVER=offscreen` and `SDL_AUDIODRIVER=dummy`. Set `RECOMP_SHOT_AFTER=2,8,20` to save frames after the requested wall-clock seconds under `snapshot/` in the working directory. Script keyboard presses with `RECOMP_KEYS`, for example `15000:0d,18000:28,20000:0d` for Enter, Down and Enter at the indicated game-clock milliseconds.
 
 The builder checks the executable's SHA-256 and the runtime checks the mapped image. Generated C and the native binary belong in the scratch build directory. Supply the installation directory containing the game's assets as the second runtime argument. SDL stores user data under the TAITO/DengoRyojohen preferences directory.
+
+## Driving
+
+Select 入門編 for a guided run or 運転乗務 for regular service. The first railway is 伊予鉄道 (Iyo Railway). The instructor in のんびり入門 walks through a trip from JR Matsuyama Station to Ōkaidō.
+
+With the default Keyboard A layout, Q and W operate the doors. Close both when prompted and wait for the cab indicator to light. Hold Left to release brake pressure, then tap Down to add one power notch at a time. Tap Up to reduce power. Hold Right to apply the brake and release the key to hold the pressure. Enter announces the next stop, Space sounds the horn and V changes the view.
 
 ## Startup addresses
 

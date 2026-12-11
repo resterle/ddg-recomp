@@ -15,6 +15,8 @@ for the target machine. The game runs natively, without Wine or an emulator, on:
 translated game code is generated on your machine from your own executable (see
 [Legal](#legal)).
 
+The Linux developer build also supports *Densha de GO! Ryojohen* from a local installation containing `nonbiri.exe` and `cddata`. [Build and driving instructions](recomp/nonbiri/README.md).
+
 > **AI-generated:** most of the code and documentation in this project was written by an AI
 > (Anthropic's Claude, through Claude Code), directed and tested on real hardware by the author.
 > Expect the strengths and weaknesses that come with that; bug reports and reviews are welcome.

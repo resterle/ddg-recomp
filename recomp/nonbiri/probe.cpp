@@ -15,7 +15,7 @@ static constexpr uint32_t guestWidth = 0x4b2120, guestHeight = 0x4b2124;
 
 extern "C" void probe_window(void)
 {
-    window = SDL_CreateWindow("Ryojohen startup probe", RD32(guestWidth), RD32(guestHeight), 0);
+    window = SDL_CreateWindow("Densha de GO! Ryojohen", RD32(guestWidth), RD32(guestHeight), 0);
     if (!window) {
         fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError());
         exit(1);

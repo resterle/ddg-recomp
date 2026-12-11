@@ -1,4 +1,4 @@
-"""Build a Linux startup probe for the analyzed Ryojohen executable."""
+"""Build the Linux game host for the supported Ryojohen executable."""
 import argparse
 import hashlib
 import json
@@ -118,11 +118,11 @@ def main():
     objects = []
     for c_file in (source, host / 'runtime.c', host / 'win32.c'):
         obj = out / (c_file.stem + '.o')
-        subprocess.run(['clang', '-O0', '-Wno-parentheses-equality', '-I', RECOMP,
+        subprocess.run(['clang', '-O1', '-fno-strict-aliasing', '-Wno-parentheses-equality', '-I', RECOMP,
                         '-Drt_import_sound=probe_extra_import', '-c', c_file, '-o', obj], check=True)
         objects.append(obj)
     renderer = RECOMP.parent / 'port/src/unb'
-    subprocess.run(['clang++', '-std=c++17', '-I', RECOMP, '-I', renderer,
+    subprocess.run(['clang++', '-std=c++17', '-O2', '-I', RECOMP, '-I', renderer,
                     RECOMP / 'nonbiri/probe.cpp', RECOMP / 'nonbiri/render.cpp', host / 'dsound.cpp', renderer / 'Graphic.cpp',
                     renderer / 'Texture.cpp', renderer / 'TexturePack.cpp', renderer / 'Dma.cpp',
                     renderer / 'Gs.cpp', renderer / 'Vertex.cpp',
