@@ -1326,6 +1326,7 @@ static bool PresentTexture(SDL_GPUTexture *pScene, uint32_t w, uint32_t h)
         SDL_EndGPURenderPass(pass);
     }
     if (!SDL_SubmitGPUCommandBuffer(cmd)) return FAIL("SDL_SubmitGPUCommandBuffer");
+    if (swap) ++g_stats.presentedFrames;
     return true;
 }
 

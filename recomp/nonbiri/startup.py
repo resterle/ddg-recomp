@@ -16,13 +16,14 @@ from x86lift import Lifter, LiftError
 IMAGE_SHA256 = "152b579d32e8ea829e786b6e971ed7a7959c50aca847c0a48be2ac6820a2cf0a"
 WINDOW = 0x4069f0
 GRAPHICS = 0x401e90
-# Calls in WinMain's error paths and after the graphics boundary.
-OUTSIDE_PROBE = {0x40b330, 0x477cc4, 0x475336, 0x4088c0, 0x4053e0,
+SOUND = 0x4088c0
+# Calls in WinMain's error paths and after the sound boundary.
+OUTSIDE_PROBE = {0x40b330, 0x477cc4, 0x475336, 0x4053e0,
                  0x4060d0, 0x401430, 0x461e40, 0x414c70}
 
 
 def generate(pe, out):
-    native = {WINDOW: "probe_window", GRAPHICS: "probe_graphics"}
+    native = {WINDOW: "probe_window", GRAPHICS: "probe_graphics", SOUND: "probe_sound"}
     roots = {pe.entry}
     # CRT initializer arrays passed to _initterm, plus its optional initializer.
     for start, end in ((0x4b2000, 0x4b2024), (0x4b2028, 0x4b203c),
@@ -48,7 +49,8 @@ def generate(pe, out):
         refs = {int(a, 16) for a in re.findall(r'\bF_([0-9a-f]{8})\b', body)}
         todo.update(refs - functions.keys() - native.keys())
 
-    lines = ['#include "recomp_rt.h"', 'void probe_window(void);', 'void probe_graphics(void);']
+    lines = ['#include "recomp_rt.h"']
+    lines.extend(f'void {name}(void);' for name in native.values())
     for addr in sorted(functions):
         lines.append(f'RtRet F_{addr:08x}(RT_PARAMS);')
     lines.extend(functions.values())
@@ -78,10 +80,17 @@ def main():
     source = out / 'startup.c'
     generate(PE(image), source)
     host = RECOMP / 'host'
-    subprocess.run(['clang', '-O0', '-Wno-parentheses-equality', '-I', RECOMP,
-                    '-Drt_import_sound=probe_extra_import', source, host / 'runtime.c', host / 'win32.c',
-                    RECOMP / 'nonbiri/probe.c', '-lSDL3', '-lm', '-pthread',
-                    '-o', out / 'nonbiri-startup'], check=True)
+    objects = []
+    for c_file in (source, host / 'runtime.c', host / 'win32.c'):
+        obj = out / (c_file.stem + '.o')
+        subprocess.run(['clang', '-O0', '-Wno-parentheses-equality', '-I', RECOMP,
+                        '-Drt_import_sound=probe_extra_import', '-c', c_file, '-o', obj], check=True)
+        objects.append(obj)
+    renderer = RECOMP.parent / 'port/src/unb'
+    subprocess.run(['clang++', '-std=c++17', '-I', RECOMP, '-I', renderer,
+                    RECOMP / 'nonbiri/probe.cpp', renderer / 'Graphic.cpp',
+                    renderer / 'Texture.cpp', renderer / 'TexturePack.cpp',
+                    *objects, '-lSDL3', '-lm', '-pthread', '-o', out / 'nonbiri-startup'], check=True)
 
 
 if __name__ == '__main__':

@@ -117,7 +117,7 @@ public:
     // Diagnostics: live objects and work counters (the counters are reset by the caller).
     struct DebugStats { uint32_t liveTextures, liveMeshes, pipelines, flushes, texCreates, texDestroys,
                         meshCreates, meshDestroys, uploadBytes, texUploads, texUploadBytes,
-                        meshUploadBytes, vertexBytes, meshDraws, meshParamBlocks, drawCmds, pipelineBinds, mergedDraws; };
+                        meshUploadBytes, vertexBytes, meshDraws, meshParamBlocks, drawCmds, pipelineBinds, mergedDraws, presentedFrames; };
     static DebugStats &GetDebugStats();
     // Debugging: read a managed texture back from the GPU, compare it with the CPU copy and
     // write both as BMP files (<prefix>_gpu.bmp, <prefix>_cpu.bmp). Returns differing texels.
