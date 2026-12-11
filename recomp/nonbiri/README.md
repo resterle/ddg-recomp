@@ -21,7 +21,9 @@ Select 入門編 for a guided run or 運転乗務 for regular service. The first
 
 With the default Keyboard A layout, Q and W operate the doors. Close both when prompted and wait for the cab indicator to light. Hold Left to release brake pressure, then tap Down to add one power notch at a time. Tap Up to reduce power. Hold Right to apply the brake and release the key to hold the pressure. Enter announces the next stop, Space sounds the horn and V changes the view.
 
-The host skips DirectShow movies, including the clip requested after the last stop.
+The regular のんびり運転 service from JR松山駅前 (JR Matsuyama Station) to 道後温泉 (Dōgo Onsen) has been driven end to end on Linux. An accelerated keyboard-input run reached all twelve arrivals, opened the doors at the terminus, displayed the overall evaluation and returned to the title screen. The six-stop guided run to 大街道 (Ōkaidō) reached ALL ROUND CLEAR.
+
+The host skips DirectShow movies, including the clips requested after the last stop.
 
 ## Startup addresses
 
