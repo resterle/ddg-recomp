@@ -74,14 +74,26 @@ extern "C" void probe_graphics(void)
     RT_RETURN(1, 0);  // cdecl: WinMain removes the HWND
 }
 
-extern "C" void probe_sound(void)
+extern "C" void probe_input(void)
 {
-    check_window_argument(0x406edf);
-    printf("CSound::Init at 004088c0: return=%08x hwnd=%08x\n", RD32(R.esp), ARG(0));
+    check_window_argument(0x406f18);
+    const uint32_t device = RD32(0x6065ac), buffer = RD32(0x6065b0);
+    if (!device || !buffer || RD32(0x6077d0) != 0)
+        RT_Fatal("CSound::Init returned without its device and buffer", 0x4088c0);
+    for (uint32_t addr = 0x606590; addr <= 0x6065a0; addr += 8) {
+        if (!rt_thread_from_handle(RD32(addr)) || !RD32(addr + 4))
+            RT_Fatal("missing sound worker handle or thread ID", addr);
+    }
+    printf("CInput::Init at 004053e0: return=%08x hwnd=%08x sound device=%08x buffer=%08x\n",
+           RD32(R.esp), ARG(0), device, buffer);
+    rt_call(0x408c50, 0, nullptr);  // CSound::Term posts WM_QUIT and waits for the workers
+    if (RD32(0x6065ac) || RD32(0x6065b0))
+        RT_Fatal("CSound::Term did not release its device and buffer", 0x408c50);
+    puts("CSound::Term returned after shutting down three sound workers");
     CGraphic::Term();
     SDL_DestroyWindow(window);
-    SDL_Quit();
-    exit(0);
+    fflush(nullptr);
+    _Exit(0);  // the process owns the detached DirectSound mixer
 }
 
 // The headless host exposes the local game directory on a single fixed drive.
@@ -98,7 +110,7 @@ extern "C" RecompFn probe_extra_import(const char *name)
 {
     if (!strcasecmp(name, "KERNEL32.DLL!GetLogicalDriveStringsA")) return logical_drives;
     if (!strcasecmp(name, "KERNEL32.DLL!GetDriveTypeA")) return drive_type;
-    return NULL;
+    return rt_import_sound(name);
 }
 
 int main(int argc, char **argv)
@@ -114,6 +126,6 @@ int main(int argc, char **argv)
     }
     rt_install_crash_handler();
     rt_call(0x4929b7, 0, NULL);
-    fprintf(stderr, "guest returned before CSound::Init\n");
+    fprintf(stderr, "guest returned before CInput::Init\n");
     return 1;
 }

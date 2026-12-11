@@ -16,15 +16,18 @@ from x86lift import Lifter, LiftError
 IMAGE_SHA256 = "152b579d32e8ea829e786b6e971ed7a7959c50aca847c0a48be2ac6820a2cf0a"
 WINDOW = 0x4069f0
 GRAPHICS = 0x401e90
-SOUND = 0x4088c0
-# Calls in WinMain's error paths and after the sound boundary.
-OUTSIDE_PROBE = {0x40b330, 0x477cc4, 0x475336, 0x4053e0,
+INPUT = 0x4053e0
+# Native CreateThread receives these three guest callback addresses.
+SOUND_WORKERS = {0x408f70, 0x408fe0, 0x4090d0}
+SOUND_TERM = 0x408c50
+# Calls in WinMain's error paths and after the input boundary.
+OUTSIDE_PROBE = {0x40b330, 0x477cc4, 0x475336,
                  0x4060d0, 0x401430, 0x461e40, 0x414c70}
 
 
 def generate(pe, out):
-    native = {WINDOW: "probe_window", GRAPHICS: "probe_graphics", SOUND: "probe_sound"}
-    roots = {pe.entry}
+    native = {WINDOW: "probe_window", GRAPHICS: "probe_graphics", INPUT: "probe_input"}
+    roots = {pe.entry, SOUND_TERM} | SOUND_WORKERS
     # CRT initializer arrays passed to _initterm, plus its optional initializer.
     for start, end in ((0x4b2000, 0x4b2024), (0x4b2028, 0x4b203c),
                        (0x5822d8, 0x5822dc)):
@@ -88,7 +91,7 @@ def main():
         objects.append(obj)
     renderer = RECOMP.parent / 'port/src/unb'
     subprocess.run(['clang++', '-std=c++17', '-I', RECOMP, '-I', renderer,
-                    RECOMP / 'nonbiri/probe.cpp', renderer / 'Graphic.cpp',
+                    RECOMP / 'nonbiri/probe.cpp', host / 'dsound.cpp', renderer / 'Graphic.cpp',
                     renderer / 'Texture.cpp', renderer / 'TexturePack.cpp',
                     *objects, '-lSDL3', '-lm', '-pthread', '-o', out / 'nonbiri-startup'], check=True)
 
