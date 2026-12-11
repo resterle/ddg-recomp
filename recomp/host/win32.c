@@ -31,6 +31,8 @@ void rt_thread_exit(uint32_t code);
 uint32_t *rt_tls(void);
 uint32_t *rt_last_error(void);
 RtThread *rt_thread_by_id(uint32_t tid);
+const void *rt_message_queue(void);
+uint32_t rt_queue_status(uint32_t mask, int acknowledge);
 int rt_message_get(uint32_t *msg, uint32_t *wparam, uint32_t *lparam, int remove, int wait);
 
 #define WAIT_OBJECT_0 0
@@ -99,19 +101,23 @@ static const void *wait_obj(uint32_t h)
     }
 }
 
-static uint32_t wait_handles(int n, const uint32_t *h, int all, uint32_t ms)
+static uint32_t wait_handles(int n, const uint32_t *h, int all, uint32_t ms, uint32_t wakeMask)
 {
     uint64_t deadline = ms == 0xffffffffu ? 0 : now_us() + (uint64_t)ms * 1000;
-    const void *objs[64];
+    const void *objs[65];
     int nobj = 0;
     for (int i = 0; i < n && i < 64; i++) if ((objs[nobj] = wait_obj(h[i]))) nobj++;
+    if (wakeMask) objs[nobj++] = rt_message_queue();
     for (;;) {
+        uint32_t status = wakeMask ? rt_queue_status(wakeMask, 0) : 0;
+        int messageReady = (status & (status >> 16)) != 0;
         if (all) {
-            int ok = 1;
+            int ok = !wakeMask || messageReady;
             for (int i = 0; i < n; i++) ok &= signaled(h[i], 0);
             if (ok) { for (int i = 0; i < n; i++) signaled(h[i], 1); return WAIT_OBJECT_0; }
         } else {
             for (int i = 0; i < n; i++) if (signaled(h[i], 1)) return WAIT_OBJECT_0 + i;
+            if (messageReady) return WAIT_OBJECT_0 + n;
         }
         if (ms == 0) return WAIT_TIMEOUT;
         if (deadline) {
@@ -138,12 +144,13 @@ static void imp_ReleaseSemaphore(void)
     rt_signal_obj(s);
     RT_RETURN(1, 12);
 }
-static void imp_WaitForSingleObject(void) { uint32_t h = ARG(0); RT_RETURN(wait_handles(1, &h, 0, ARG(1)), 8); }
+static void imp_WaitForSingleObject(void) { uint32_t h = ARG(0); RT_RETURN(wait_handles(1, &h, 0, ARG(1), 0), 8); }
 static void imp_WaitForMultipleObjects(void)
 {
     uint32_t n = ARG(0), hs[64];
-    for (uint32_t i = 0; i < n && i < 64; i++) hs[i] = RD32(ARG(1) + 4 * i);
-    RT_RETURN(wait_handles((int)n, hs, ARG(2), ARG(3)), 16);
+    if (n > 64) { set_error(87); RT_RETURN(0xffffffffu, 16); }
+    for (uint32_t i = 0; i < n; i++) hs[i] = RD32(ARG(1) + 4 * i);
+    RT_RETURN(wait_handles((int)n, hs, ARG(2), ARG(3), 0), 16);
 }
 static void imp_InitializeCriticalSection(void) { CritSec *c = crit(ARG(0)); c->owner = 0; c->count = 0; RT_RETURN(0, 4); }
 static void imp_DeleteCriticalSection(void)
@@ -453,12 +460,13 @@ static void imp_PeekMessageA(void)
     RT_RETURN(got, 20);
 }
 static void imp_PostThreadMessageA(void) { rt_message_post(ARG(0), ARG(1), ARG(2), ARG(3)); RT_RETURN(1, 16); }
-static void imp_GetQueueStatus(void) { RT_RETURN(0, 4); }
+static void imp_GetQueueStatus(void) { RT_RETURN(rt_queue_status(ARG(0), 1), 4); }
 static void imp_MsgWaitForMultipleObjects(void)
 {
     uint32_t n = ARG(0), hs[64];
-    for (uint32_t i = 0; i < n && i < 64; i++) hs[i] = RD32(ARG(1) + 4 * i);
-    RT_RETURN(wait_handles((int)n, hs, ARG(2), ARG(3)), 20);
+    if (n > 63) { set_error(87); RT_RETURN(0xffffffffu, 20); }
+    for (uint32_t i = 0; i < n; i++) hs[i] = RD32(ARG(1) + 4 * i);
+    RT_RETURN(wait_handles((int)n, hs, ARG(2), ARG(3), ARG(4)), 20);
 }
 static void imp_TranslateMessage(void) { RT_RETURN(0, 4); }
 static void imp_DispatchMessageA(void) { RT_RETURN(0, 4); }

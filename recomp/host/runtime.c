@@ -87,6 +87,7 @@ struct RtThread {
     uint32_t tls[64];
     Msg queue[MAX_MSG];
     int qhead, qcount;
+    uint32_t queueChanged;
     jmp_buf exitJmp;
     // waiting (rt_wait_objs / rt_wait): woken by signals for one of waitObj, or by any signal
     // with waitAny; each thread sleeps on its own condition variable
@@ -494,7 +495,19 @@ void rt_message_post(uint32_t tid, uint32_t msg, uint32_t wparam, uint32_t lpara
     RtThread *t = rt_thread_by_id(tid);
     if (!t || t->qcount == MAX_MSG) return;
     t->queue[(t->qhead + t->qcount++) % MAX_MSG] = (Msg){msg, wparam, lparam};
+    t->queueChanged |= 0x108;  // QS_POSTMESSAGE | QS_ALLPOSTMESSAGE
     rt_signal_obj(t->queue);
+}
+
+const void *rt_message_queue(void) { return t_self->queue; }
+
+uint32_t rt_queue_status(uint32_t mask, int acknowledge)
+{
+    RtThread *t = t_self;
+    uint32_t changed = t->queueChanged & mask;
+    uint32_t current = t->qcount ? 0x108 & mask : 0;
+    if (acknowledge) t->queueChanged &= ~mask;
+    return (current << 16) | changed;
 }
 
 int rt_message_get(uint32_t *msg, uint32_t *wparam, uint32_t *lparam, int remove, int wait)
@@ -505,6 +518,7 @@ int rt_message_get(uint32_t *msg, uint32_t *wparam, uint32_t *lparam, int remove
         const void *q = t->queue;
         rt_wait_objs(&q, 1, 0xffffffffu);
     }
+    t->queueChanged = 0;  // GetMessage/PeekMessage has examined the posted messages
     Msg m = t->queue[t->qhead];
     if (remove) { t->qhead = (t->qhead + 1) % MAX_MSG; t->qcount--; }
     *msg = m.msg; *wparam = m.wparam; *lparam = m.lparam;
