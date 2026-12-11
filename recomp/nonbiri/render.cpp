@@ -11,7 +11,7 @@ void init_guest_renderer()
 {
     CGs::Reset();
     textures.Init();
-    vertex.Init();
+    vertex.Init(/*fixedFunctionLighting=*/true);
     CDma::SetVu1Handler(&vertex);
     CGraphic::SetDeferredPresent(true); // the guest renders on its task thread
 }
@@ -31,7 +31,6 @@ extern "C" void dma_chain(void)
     CDma::Send(channel, MEM, RD32(regs + 0x30), RD32(regs), snapshot);
     WR32(regs + 0x30, 0);
     WR32(regs, RD32(regs) & ~dma::CHCR_STR);
-    if (channel == dma::VIF1) WR32(0x4b3be0, 0); // frame skip counter
     RT_RETURN(0, 0);
 }
 

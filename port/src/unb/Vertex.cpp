@@ -48,8 +48,9 @@ void Multiply(float out[4][4], const float a[4][4], const float b[4][4])
 
 } // namespace
 
-bool CVertex::Init()
+bool CVertex::Init(bool fixedFunctionLighting)
 {
+    m_fixedFunctionLighting = fixedFunctionLighting;
     m_Models.clear();
     m_Const = MeshConstants();
     return true;
@@ -374,7 +375,9 @@ void CVertex::Run()
     // Shader by the object's lighting mode (+0x6C, just past the 6-qword object block).
     uint32_t flags = U32(hdr + 4);
     MeshShader shader;
-    switch (U32(m_pObject + 0x6c)) {
+    // Ryojohen selects D3D fixed-function lighting from the packet flags.
+    // Only FINAL appends a lighting mode to the object constants.
+    switch (m_fixedFunctionLighting ? 0 : U32(m_pObject + 0x6c)) {
     case 0: case 3: shader = (flags >> 12) & 1 ? MESH_DIFFUSE : MESH_LIGHT; break;
     case 2: case 5: shader = MESH_STZOFS; break;
     case 6: case 7: shader = MESH_SPECULAR; break;
