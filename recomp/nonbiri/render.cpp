@@ -1,0 +1,97 @@
+// Ryojohen's PC implementation of the PS2 graphics interface.
+#include "host/runtime.h"
+#include "Dma.h"
+#include "Gs.h"
+#include "Vertex.h"
+
+static CVertex vertex;
+static CTexture textures;
+
+void init_guest_renderer()
+{
+    CGs::Reset();
+    textures.Init();
+    vertex.Init();
+    CDma::SetVu1Handler(&vertex);
+    CGraphic::SetDeferredPresent(true); // the guest renders on its task thread
+}
+
+extern "C" void dma_chain(void)
+{
+    uint32_t channel = ARG(0);
+    if (channel >= CDma::kChannels) RT_Fatal("invalid DMA channel", channel);
+    uint32_t regs = 0x60aa90 + channel * 0x90;
+    static const char *shots = getenv("RECOMP_SHOT_AFTER");
+    bool snapshot = channel == dma::VIF1 && shots && SDL_GetTicks() >= atof(shots) * 1000;
+    if (snapshot) {
+        CGraphic::m_Config.snapshot = 1;
+        shots = strchr(shots, ',');
+        if (shots) ++shots;
+    }
+    CDma::Send(channel, MEM, RD32(regs + 0x30), RD32(regs), snapshot);
+    WR32(regs + 0x30, 0);
+    WR32(regs, RD32(regs) & ~dma::CHCR_STR);
+    if (channel == dma::VIF1) WR32(0x4b3be0, 0); // frame skip counter
+    RT_RETURN(0, 0);
+}
+
+// sceGsSwapDBuffDc copies both contexts' environments to register globals.
+// The second set also updates the shared PRMODECONT, COLCLAMP and DTHE registers.
+extern "C" void swap_draw_env(void)
+{
+    uint32_t dc = ARG(0), field = ARG(1);
+    const uint32_t displayRegs[] = {0x607a08, 0x607a10, 0x607a28, 0x607a30, 0x607a50};
+    for (unsigned i = 0; i < 5; ++i)
+        memcpy(MEM + displayRegs[i], MEM + dc + field * 0x28 + i * 8, 8);
+    static constexpr struct { uint32_t addr, reg; } env[] = {
+        {0x607988, gs::FRAME_1}, {0x607998, gs::ZBUF_1}, {0x607880, gs::XYOFFSET_1},
+        {0x607928, gs::SCISSOR_1}, {0x607890, gs::PRMODECONT}, {0x607958, gs::COLCLAMP},
+        {0x607950, gs::DTHE}, {0x607960, gs::TEST_1}, {0x607990, gs::FRAME_2},
+        {0x6079a0, gs::ZBUF_2}, {0x607888, gs::XYOFFSET_2}, {0x607930, gs::SCISSOR_2},
+        {0x607890, gs::PRMODECONT}, {0x607958, gs::COLCLAMP}, {0x607950, gs::DTHE},
+        {0x607968, gs::TEST_2}
+    };
+    uint32_t src = dc + (field ? 0x170 : 0) + 0x60;
+    for (const auto &r : env) {
+        memcpy(MEM + r.addr, MEM + src, 8);
+        CGs::WriteReg(r.reg, uint64_t(RD32(src + 4)) << 32 | RD32(src));
+        src += 16;
+    }
+    RT_RETURN(0, 0);
+}
+
+extern "C" void texture_load(void)
+{
+    RT_RETURN(textures.Load(reinterpret_cast<TXMHEADER *>(MEM + ARG(0)), ARG(1) != 0), 8);
+}
+
+extern "C" void texture_unload(void)
+{
+    if (ARG(0)) textures.Unload(reinterpret_cast<TXMHEADER *>(MEM + ARG(0)));
+    RT_RETURN(0, 4);
+}
+
+extern "C" void texture_update(void)
+{
+    RT_RETURN(textures.Update(reinterpret_cast<TXMHEADER *>(MEM + ARG(0)), MEM + ARG(1),
+                              (int)ARG(2), (int)ARG(3)), 16);
+}
+
+extern "C" void model_register(void)
+{
+    uint8_t *model = MEM + ARG(0);
+    uint32_t list = ARG(1);
+    std::vector<TXMHEADER *> records;
+    for (unsigned i = 0; list && i < model[1]; ++i) {
+        uint16_t index = RD16(ARG(0) + 2 + i * 6);
+        if (records.size() <= index) records.resize(index + 1);
+        records[index] = reinterpret_cast<TXMHEADER *>(MEM + RD32(list + 8 * index));
+    }
+    RT_RETURN(vertex.RegisterModel(model, records.data(), records.size(), &textures), 12);
+}
+
+extern "C" void model_unregister(void)
+{
+    if (ARG(0)) vertex.UnregisterModel(MEM + ARG(0));
+    RT_RETURN(1, 4);
+}

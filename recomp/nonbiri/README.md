@@ -1,6 +1,6 @@
 # Ryojohen startup probe
 
-This Linux developer target translates the startup path from the supplied Ryojohen executable. It runs the original CRT, its initializers and WinMain on the repo's runtime. The window helper stores an SDL window ID in guest memory. At CGraphic::Init the adapter checks the guest call frame, initializes the repo's SDL GPU renderer, and clears a diagnostic frame to RGB (40, 100, 156). It verifies a submission to the window swapchain and waits for GPU completion before returning success to WinMain. The translated CSound::Init creates a DirectSound device, a muted 183-byte mono buffer and three workers. A zero exit status means WinMain reached CInput::Init with the live window ID and the guest sound teardown completed.
+This Linux developer target runs the Ryojohen executable through its original CRT, WinMain and game task scheduler. The SDL renderer displays the game's title screen and menus. The default keyboard layout uses Enter to confirm, Escape to return and the arrow keys to navigate.
 
 From the repo root, with Clang and Clang++, the SDL3 headers and library, a Vulkan-capable display, and Python with the pinned Capstone dependency, run
 
@@ -11,13 +11,9 @@ python3 recomp/nonbiri/startup.py "$game/nonbiri.exe" "$out"
 (cd "$out" && ./nonbiri-startup "$game/nonbiri.exe" "$game")
 ```
 
-For a headless run, use a private X display with Mesa's software Vulkan driver installed.
+For a headless run with Mesa software Vulkan, set `SDL_VIDEODRIVER=offscreen` and `SDL_AUDIODRIVER=dummy`. Set `RECOMP_SHOT_AFTER=2,8,20` to save frames after the requested wall-clock seconds under `snapshot/` in the working directory. Script keyboard presses with `RECOMP_KEYS`, for example `15000:0d,18000:28,20000:0d` for Enter, Down and Enter at the indicated game-clock milliseconds.
 
-```sh
-(cd "$out" && SDL_VIDEODRIVER=x11 SDL_AUDIODRIVER=dummy xvfb-run -a ./nonbiri-startup "$game/nonbiri.exe" "$game")
-```
-
-The builder recognizes the SHA-256 recorded in `startup.py`. The runtime independently checks the mapped image hash. Generated C and the native binary belong in the scratch build directory. The probe uses the existing Win32 shim, default registry settings and a simulated fixed C drive. The diagnostic runs windowed at the guest's configured resolution and stops startup on entry to input initialization. At that boundary it verifies the device, buffer and worker handles, then calls the original sound shutdown routine. Game audio playback, input handling and game-drawn frames are later milestones.
+The builder checks the executable's SHA-256 and the runtime checks the mapped image. Generated C and the native binary belong in the scratch build directory. Supply the installation directory containing the game's assets as the second runtime argument. SDL stores user data under the TAITO/DengoRyojohen preferences directory.
 
 ## Startup addresses
 
