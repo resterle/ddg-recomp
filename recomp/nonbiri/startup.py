@@ -1,11 +1,10 @@
-"""Build the Linux game host for the supported Ryojohen executable."""
+"""Build the native game host for the supported Ryojohen executable."""
 import argparse
 import hashlib
 import json
 from pathlib import Path
 import re
 import struct
-import subprocess
 import sys
 
 RECOMP = Path(__file__).resolve().parents[1]
@@ -35,11 +34,11 @@ def callback_candidate(pe, target):
                  or code['va'] <= pe.u32(target - 4) < target))
 
 
-def generate(pe, out):
-    native = {WINDOW: "probe_window", GRAPHICS: "probe_graphics", MESSAGE_LOOP: "game_loop",
-              0x406160: "open_movie", 0x407100: "frame_due", 0x412100: "dma_chain", 0x4129f0: "swap_draw_env",
-              0x409f70: "texture_load", 0x40a020: "texture_unload", 0x40a350: "texture_update",
-              0x40f6b0: "model_register", 0x40f7c0: "model_unregister"}
+def generate(pe, out, *, split=False):
+    native = {WINDOW: "N_probe_window", GRAPHICS: "N_probe_graphics", MESSAGE_LOOP: "N_game_loop",
+              0x406160: "N_open_movie", 0x407100: "N_frame_due", 0x412100: "N_dma_chain", 0x4129f0: "N_swap_draw_env",
+              0x409f70: "N_texture_load", 0x40a020: "N_texture_unload", 0x40a350: "N_texture_update",
+              0x40f6b0: "N_model_register", 0x40f7c0: "N_model_unregister"}
     roots = {pe.entry, SOUND_TERM, 0x4014e0, 0x401470, 0x405540, 0x414ef0} | SOUND_WORKERS
     roots.update(int(line, 16) for line in (RECOMP / 'nonbiri/indirect.txt').read_text().split())
     # CRT initializer arrays passed to _initterm, plus its optional initializer.
@@ -88,7 +87,15 @@ def generate(pe, out):
     lines.extend(f'void {name}(void);' for name in native.values())
     for addr in sorted(functions):
         lines.append(f'RtRet F_{addr:08x}(RT_PARAMS);')
-    lines.extend(functions.values())
+    if split:
+        # The first-run compiler schedules a job per translation unit.
+        (out.parent / 'decls.h').write_text('\n'.join(lines) + '\n')
+        lines = ['#include "decls.h"']
+        bodies = list(functions.values())
+        for i in range(16):
+            (out.parent / f'game_{i:02}.c').write_text('\n'.join(lines + bodies[i::16]))
+    else:
+        lines.extend(functions.values())
     dispatch = native.copy()
     for addr in sorted(functions):
         lines.append(lifter.adapter(addr))
@@ -102,20 +109,26 @@ def generate(pe, out):
     out.write_text('\n'.join(lines))
 
 
+def translate(exe, out, *, split=False):
+    image = Path(exe).read_bytes()
+    if hashlib.sha256(image).hexdigest() != IMAGE_SHA256:
+        sys.exit('Unsupported nonbiri.exe. Choose the supported PC version of Ryojohen.')
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    generate(PE(image), out / 'startup.c', split=split)
+
+
 def main():
+    import subprocess
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('exe', type=Path)
     parser.add_argument('build_dir', type=Path)
     parser.add_argument('--generate-only', action='store_true')
     parser.add_argument('--renderer', choices=('gpu', 'gl'), default='gpu')
     args = parser.parse_args()
-    image = args.exe.read_bytes()
-    if hashlib.sha256(image).hexdigest() != IMAGE_SHA256:
-        parser.error('unsupported nonbiri.exe image')
     out = args.build_dir.resolve()
-    out.mkdir(parents=True, exist_ok=True)
+    translate(args.exe, out)
     source = out / 'startup.c'
-    generate(PE(image), source)
     if args.generate_only:
         return
     subprocess.run(['make', '-C', RECOMP, '-j4', 'GAME=nonbiri', 'LTO=0', 'OPT=-O1',

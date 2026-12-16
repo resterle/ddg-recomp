@@ -162,7 +162,9 @@ std::string rt_translate(const std::string &exe, std::string &err)
     setStr("rt_translator", rt + "/translator");
     const char *code =
         "import os, runpy, sys\n"
-        "os.environ = dict(os.environ, PERFECT_EXE=rt_exe, RECOMP_GAME_DIR=rt_out)\n"
+        "game = 'nonbiri' if os.path.isdir(os.path.join(rt_translator, 'nonbiri')) else 'perfect'\n"
+        "os.environ = dict(os.environ, PERFECT_EXE=rt_exe, NONBIRI_EXE=rt_exe, RECOMP_GAME=game,\n"
+        "                  RECOMP_GAME_DIR=rt_out, RECOMP_SPLIT='1')\n"
         "sys.argv = ['build_game.py']\n"
         "rt_status = 0\n"
         "rt_message = ''\n"

@@ -20,7 +20,7 @@ void init_guest_renderer(float aspectX)
     CGraphic::SetDeferredPresent(true); // the guest renders on its task thread
 }
 
-extern "C" void dma_chain(void)
+extern "C" void N_dma_chain(void)
 {
     uint32_t channel = ARG(0);
     if (channel >= CDma::kChannels) RT_Fatal("invalid DMA channel", channel);
@@ -45,7 +45,7 @@ extern "C" void dma_chain(void)
 
 // sceGsSwapDBuffDc copies both contexts' environments to register globals.
 // The second set also updates the shared PRMODECONT, COLCLAMP and DTHE registers.
-extern "C" void swap_draw_env(void)
+extern "C" void N_swap_draw_env(void)
 {
     uint32_t dc = ARG(0), field = ARG(1);
     const uint32_t displayRegs[] = {0x607a08, 0x607a10, 0x607a28, 0x607a30, 0x607a50};
@@ -68,24 +68,24 @@ extern "C" void swap_draw_env(void)
     RT_RETURN(0, 0);
 }
 
-extern "C" void texture_load(void)
+extern "C" void N_texture_load(void)
 {
     RT_RETURN(textures.Load(reinterpret_cast<TXMHEADER *>(MEM + ARG(0)), ARG(1) != 0), 8);
 }
 
-extern "C" void texture_unload(void)
+extern "C" void N_texture_unload(void)
 {
     if (ARG(0)) textures.Unload(reinterpret_cast<TXMHEADER *>(MEM + ARG(0)));
     RT_RETURN(0, 4);
 }
 
-extern "C" void texture_update(void)
+extern "C" void N_texture_update(void)
 {
     RT_RETURN(textures.Update(reinterpret_cast<TXMHEADER *>(MEM + ARG(0)), MEM + ARG(1),
                               (int)ARG(2), (int)ARG(3)), 16);
 }
 
-extern "C" void model_register(void)
+extern "C" void N_model_register(void)
 {
     uint8_t *model = MEM + ARG(0);
     uint32_t list = ARG(1);
@@ -98,7 +98,7 @@ extern "C" void model_register(void)
     RT_RETURN(vertex.RegisterModel(model, records.data(), records.size(), &textures), 12);
 }
 
-extern "C" void model_unregister(void)
+extern "C" void N_model_unregister(void)
 {
     if (ARG(0)) vertex.UnregisterModel(MEM + ARG(0));
     RT_RETURN(1, 4);

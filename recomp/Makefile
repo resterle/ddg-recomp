@@ -45,7 +45,7 @@ GFXDEFS    := $(if $(filter gl,$(RENDERER)),-DRECOMP_GL,)
 # objects per renderer/target (native.o differs); OBJ=build/obj-<name> for cross builds
 GAME       ?= perfect
 ifeq ($(GAME),nonbiri)
-OBJ        ?= build/obj-nonbiri-$(RENDERER)
+OBJ        ?= build/obj-nonbiri-$(RENDERER)$(if $(filter 1,$(RECOMP_JIT)),-jit,)
 TARGET     ?= nonbiri_recomp$(if $(filter gl,$(RENDERER)),_gl,)$(EXE)
 NONBIRI_SRC ?= build/nonbiri/startup.c
 endif
@@ -190,8 +190,8 @@ $(OBJ)/host/rt_header.o: $(OBJ)/host/rt_header.c
 
 # the translator runtime (stdlib subset, translator, capstone) and Python's module table; one run
 # writes all three (the others hang off runtime.bin: make 3.81 has no grouped targets)
-$(OBJ)/py/runtime.bin: host/mkpyruntime.py $(wildcard *.py data/*) build/discovered.txt
-	$(PY_RUN) host/mkpyruntime.py $(PY_PREFIX) $(CAPSTONE_WHEEL) $(OBJ)/py
+$(OBJ)/py/runtime.bin: host/mkpyruntime.py $(wildcard *.py nonbiri/*.py nonbiri/indirect.txt data/*) build/discovered.txt
+	RECOMP_GAME=$(GAME) $(PY_RUN) host/mkpyruntime.py $(PY_PREFIX) $(CAPSTONE_WHEEL) $(OBJ)/py
 
 $(OBJ)/py/pyconfig.c $(OBJ)/py/link.txt: $(OBJ)/py/runtime.bin
 	@:

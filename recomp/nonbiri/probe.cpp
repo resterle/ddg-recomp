@@ -29,7 +29,7 @@ static void apply_options(const OverlayOptions &options)
 static constexpr uint32_t guestHwnd = 0x4b3bcc;
 static constexpr uint32_t guestWidth = 0x4b2120, guestHeight = 0x4b2124;
 
-extern "C" void probe_window(void)
+extern "C" void N_probe_window(void)
 {
     SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
 #ifdef RECOMP_GL
@@ -66,7 +66,7 @@ static void check_window_argument(uint32_t returnAddress)
     }
 }
 
-extern "C" void probe_graphics(void)
+extern "C" void N_probe_graphics(void)
 {
     check_window_argument(0x406e82);
     auto &config = CGraphic::m_Config;
@@ -112,7 +112,7 @@ extern "C" void probe_graphics(void)
 
 // The movie task waits on its caller-owned completion flag, then tests the
 // DirectShow object. A completed open with a null object takes its skip path.
-extern "C" void open_movie(void)
+extern "C" void N_open_movie(void)
 {
     WR32(0x605df4, 0);
     if (ARG(1)) WR32(ARG(1), 1);
@@ -122,7 +122,7 @@ extern "C" void open_movie(void)
 extern "C" uint8_t g_asyncKeys[256];
 
 // The SDL loop paces each guest tick. The original flip path asks whether to draw it.
-extern "C" void frame_due(void)
+extern "C" void N_frame_due(void)
 {
     static unsigned elapsed, skipped;
     if (++elapsed < drawInterval) RT_RETURN(0, 0);
@@ -134,7 +134,7 @@ extern "C" void frame_due(void)
     RT_RETURN(1, 0);
 }
 
-extern "C" void game_loop(void)
+extern "C" void N_game_loop(void)
 {
     const char *speed = getenv("RECOMP_TICK_HZ");
     double hz = speed ? atof(speed) : 60.0;
@@ -233,17 +233,19 @@ extern "C" RecompFn probe_extra_import(const char *name)
     return rt_import_sound(name);
 }
 
-static std::string executable(const std::string &dir, const std::string &exe)
+static std::string ExeFor(const std::string &dir, const std::string &exe)
 {
     return exe.empty() ? dir + "/nonbiri.exe" : exe;
 }
+
+#include "host/prepare.h"
 
 static std::string check_install(const std::string &dir, const std::string &exe)
 {
     SDL_PathInfo info;
     if (dir.empty() || !SDL_GetPathInfo((dir + "/cddata").c_str(), &info) || info.type != SDL_PATHTYPE_DIRECTORY)
         return "Choose the Ryojohen installation folder containing cddata.";
-    int status = rt_check_exe(executable(dir, exe).c_str());
+    int status = rt_check_exe(ExeFor(dir, exe).c_str());
     if (status == RT_EXE_MISSING) return "Cannot find nonbiri.exe in the selected folder.";
     if (status != RT_EXE_OK) return "This build requires the matching Ryojohen executable.";
     return "";
@@ -289,9 +291,15 @@ int main(int argc, char **argv)
     settings.hasFpsCounter = CGraphic::HasFpsCounter();
     if (!exe.empty()) settings.exePath = exe;
     SDL_PumpEvents();
-    if (!play && (choose || settings.showLauncher || (SDL_GetModState() & SDL_KMOD_SHIFT) ||
-                  !check_install(dir, settings.exePath).empty())) {
-        if (!RunLauncher(settings, check_install)) return 0;
+    bool show = choose || settings.showLauncher || (SDL_GetModState() & SDL_KMOD_SHIFT) ||
+                !check_install(dir, settings.exePath).empty();
+    const LauncherPrepare *prep = nullptr;
+#ifdef RECOMP_JIT
+    prep = &kPrepare;
+    if (!show && !rt_jit_cached(ExeFor(dir, settings.exePath).c_str())) show = true;
+#endif
+    if (!play && show) {
+        if (!RunLauncher(settings, check_install, prep)) return 0;
         SaveLauncherSettings(preferences, settings);
         SaveGameDir(preferences, settings.gameDir);
     }
@@ -300,8 +308,11 @@ int main(int argc, char **argv)
         fprintf(stderr, "%s\n", error.c_str());
         return 1;
     }
+#ifdef RECOMP_JIT
+    if (!rt_jit_ensure(ExeFor(settings.gameDir, settings.exePath).c_str())) return 1;
+#endif
     rt_set_appdata_dir(preferences.c_str());
-    if (!rt_init(executable(settings.gameDir, settings.exePath).c_str(), settings.gameDir.c_str())) return 1;
+    if (!rt_init(ExeFor(settings.gameDir, settings.exePath).c_str(), settings.gameDir.c_str())) return 1;
     rt_call(0x4929b7, 0, nullptr);
     return 1;
 }

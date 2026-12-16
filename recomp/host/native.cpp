@@ -42,10 +42,7 @@
 extern "C" {
 void rt_event_set(uint32_t h);
 int rt_init(const char *exe, const char *gameDir);
-extern "C" int rt_jit_cached(const char *exe);       // host/jit.cpp
-extern "C" void rt_jit_start(const char *exe);
-extern "C" int rt_jit_poll(const char *exe, char *text, size_t size);
-extern "C" int rt_jit_ensure(const char *exe);
+
 extern uint8_t g_asyncKeys[256];
 }
 
@@ -1168,18 +1165,7 @@ static std::string CheckGameDirForLauncher(const std::string &dir, const std::st
     return CheckGameDir(dir, ExeFor(dir, exePath));
 }
 
-#ifdef RECOMP_JIT
-// the settings window prepares the game code for the chosen exe (host/jit.cpp)
-static const LauncherPrepare kPrepare = {
-    [](const std::string &dir, const std::string &exePath) { rt_jit_start(ExeFor(dir, exePath).c_str()); },
-    [](const std::string &dir, const std::string &exePath, std::string &text) {
-        char buf[256];
-        int state = rt_jit_poll(ExeFor(dir, exePath).c_str(), buf, sizeof buf);
-        text = buf;
-        return state;
-    },
-};
-#endif
+#include "prepare.h"
 
 #ifdef _WIN32
 extern "C" void rt_win_init(void);                   // host/os_win.c

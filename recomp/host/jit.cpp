@@ -288,14 +288,27 @@ static bool compileOne(llvm::IntrusiveRefCntPtr<llvm::vfs::FileSystem> vfs, cons
 #endif
         "-x", "c", src.c_str()};
     llvm::raw_string_ostream ds(diag);
+#if LLVM_VERSION_MAJOR == 20
+    auto dopts = llvm::makeIntrusiveRefCnt<clang::DiagnosticOptions>();
+    auto *printer = new clang::TextDiagnosticPrinter(ds, dopts.get());
+    auto diags = clang::CompilerInstance::createDiagnostics(*vfs, dopts.get(), printer, true);
+#else
     clang::DiagnosticOptions dopts;
     auto *printer = new clang::TextDiagnosticPrinter(ds, dopts);
     auto diags = clang::CompilerInstance::createDiagnostics(*vfs, dopts, printer, true);
+#endif
     auto inv = std::make_shared<clang::CompilerInvocation>();
     if (!clang::CompilerInvocation::CreateFromArgs(*inv, args, *diags)) return false;
+#if LLVM_VERSION_MAJOR == 20
+    clang::CompilerInstance ci;
+    ci.setInvocation(inv);
+    ci.createDiagnostics(*vfs, new clang::TextDiagnosticPrinter(ds, &ci.getDiagnosticOpts()), true);
+    ci.createFileManager(vfs);
+#else
     clang::CompilerInstance ci(inv);
     ci.setVirtualFileSystem(vfs);
     ci.createDiagnostics(new clang::TextDiagnosticPrinter(ds, ci.getDiagnosticOpts()), true);
+#endif
     ci.setOutputStream(std::make_unique<llvm::raw_svector_ostream>(obj));
     clang::EmitObjAction act;
     return ci.ExecuteAction(act) && !ci.getDiagnostics().hasErrorOccurred();
@@ -472,7 +485,7 @@ extern "C" int rt_jit_load(const char *exe)
     const char *dirEnv = getenv("RECOMP_GAME_SRC");
     std::string src = dirEnv && *dirEnv ? std::string(dirEnv) : "";
     if (src.empty()) {
-        progress(rt_translated(exe) ? "Loading the game code" : "Translating perfect.exe (first start, about a minute)");
+        progress(rt_translated(exe) ? "Loading the game code" : "Translating game code (first start, about a minute)");
         std::string err;
         src = rt_translate(exe, err);
         if (src.empty()) { progress(err, -1); return 0; }

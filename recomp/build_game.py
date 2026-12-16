@@ -38,6 +38,12 @@ def callee_pop(pe, addr, size):
 
 
 def main():
+    if os.environ.get('RECOMP_GAME') == 'nonbiri':
+        from nonbiri.startup import translate
+        translate(os.environ.get('NONBIRI_EXE', os.path.join(HERE, 'nonbiri.exe')),
+                  os.environ.get('RECOMP_GAME_DIR', os.path.join(HERE, 'build', 'nonbiri')),
+                  split=os.environ.get('RECOMP_SPLIT') == '1')
+        return
     try:
         image = exepatch.load(EXE)          # unprotected perfect.exe with DDGModernizer's patches
     except exepatch.ExeError as e:
