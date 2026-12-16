@@ -54,3 +54,43 @@ static inline void ApplyScriptedKeys(uint8_t keys[256], uint64_t now)
         }
     }
 }
+
+// Gamepads act as keyboards (the game's keyboard layout, see docs/DEVELOPMENT.md): d-pad/left stick =
+// arrows, A/Start = Return, B/Back = Escape, X = Space, shoulders = PageUp/PageDown,
+// triggers = Home/End. Start+Back quits (handhelds have no keyboard), R3 takes a screenshot, Y
+// (unused by the game's layout) opens the options menu (*menu, host/overlay.cpp).
+static inline bool GamepadKeys(uint8_t *keys, bool *menu, bool &shot, bool tram = false)
+{
+    bool quit = false, r3 = false;
+    int count = 0;
+    SDL_JoystickID *ids = SDL_GetGamepads(&count);
+    for (int i = 0; i < count; i++) {
+        SDL_Gamepad *pad = SDL_GetGamepadFromID(ids[i]);
+        if (!pad) continue;
+        auto btn = [pad](SDL_GamepadButton b) { return SDL_GetGamepadButton(pad, b); };
+        auto axis = [pad](SDL_GamepadAxis a) { return SDL_GetGamepadAxis(pad, a); };
+        struct { bool on; uint8_t vk; } map[] = {
+            {btn(SDL_GAMEPAD_BUTTON_DPAD_LEFT) || axis(SDL_GAMEPAD_AXIS_LEFTX) < -16000, 0x25},
+            {btn(SDL_GAMEPAD_BUTTON_DPAD_UP) || axis(SDL_GAMEPAD_AXIS_LEFTY) < -16000, 0x26},
+            {btn(SDL_GAMEPAD_BUTTON_DPAD_RIGHT) || axis(SDL_GAMEPAD_AXIS_LEFTX) > 16000, 0x27},
+            {btn(SDL_GAMEPAD_BUTTON_DPAD_DOWN) || axis(SDL_GAMEPAD_AXIS_LEFTY) > 16000, 0x28},
+            {btn(SDL_GAMEPAD_BUTTON_SOUTH) || btn(SDL_GAMEPAD_BUTTON_START), 0x0d},
+            {btn(SDL_GAMEPAD_BUTTON_EAST) || btn(SDL_GAMEPAD_BUTTON_BACK), 0x1b},
+            {btn(SDL_GAMEPAD_BUTTON_WEST), 0x20},
+            {btn(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER), uint8_t(tram ? 'Q' : 0x21)},
+            {btn(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER), uint8_t(tram ? 'W' : 0x22)},
+            {axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 16000, uint8_t(tram ? 'V' : 0x24)},
+            {axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 16000, uint8_t(tram ? 'C' : 0x23)},
+        };
+        for (auto &m : map) if (m.on) keys[m.vk] = 0x80;
+        if (btn(SDL_GAMEPAD_BUTTON_NORTH)) *menu = true;
+        // right stick click: one screenshot (snapshot/*.bmp next to the program), like F12
+        r3 |= btn(SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+        quit |= btn(SDL_GAMEPAD_BUTTON_START) && btn(SDL_GAMEPAD_BUTTON_BACK);
+    }
+    SDL_free(ids);
+    static bool r3Prev;
+    if (r3 && !r3Prev) shot = true;
+    r3Prev = r3;
+    return quit;
+}

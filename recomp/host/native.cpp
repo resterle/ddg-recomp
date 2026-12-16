@@ -576,51 +576,6 @@ NATIVE N_004075a0(void)
 
 NATIVE N_00406f70(void) { RT_RETURN(1, 0); }       // CreateMainWindow: the host created the window
 
-// Gamepads act as keyboards (the game's keyboard layout, see docs/DEVELOPMENT.md): d-pad/left stick =
-// arrows, A/Start = Return, B/Back = Escape, X = Space, shoulders = PageUp/PageDown,
-// triggers = Home/End. Start+Back quits (handhelds have no keyboard), R3 takes a screenshot, Y
-// (unused by the game's layout) opens the options menu (*menu, host/overlay.cpp).
-static void GamepadKeys(uint8_t *keys, bool *menu)
-{
-    int count = 0;
-    SDL_JoystickID *ids = SDL_GetGamepads(&count);
-    for (int i = 0; i < count; i++) {
-        SDL_Gamepad *pad = SDL_GetGamepadFromID(ids[i]);
-        if (!pad) continue;
-        auto btn = [pad](SDL_GamepadButton b) { return SDL_GetGamepadButton(pad, b); };
-        auto axis = [pad](SDL_GamepadAxis a) { return SDL_GetGamepadAxis(pad, a); };
-        struct { bool on; uint8_t vk; } map[] = {
-            {btn(SDL_GAMEPAD_BUTTON_DPAD_LEFT) || axis(SDL_GAMEPAD_AXIS_LEFTX) < -16000, 0x25},
-            {btn(SDL_GAMEPAD_BUTTON_DPAD_UP) || axis(SDL_GAMEPAD_AXIS_LEFTY) < -16000, 0x26},
-            {btn(SDL_GAMEPAD_BUTTON_DPAD_RIGHT) || axis(SDL_GAMEPAD_AXIS_LEFTX) > 16000, 0x27},
-            {btn(SDL_GAMEPAD_BUTTON_DPAD_DOWN) || axis(SDL_GAMEPAD_AXIS_LEFTY) > 16000, 0x28},
-            {btn(SDL_GAMEPAD_BUTTON_SOUTH) || btn(SDL_GAMEPAD_BUTTON_START), 0x0d},
-            {btn(SDL_GAMEPAD_BUTTON_EAST) || btn(SDL_GAMEPAD_BUTTON_BACK), 0x1b},
-            {btn(SDL_GAMEPAD_BUTTON_WEST), 0x20},
-            {btn(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER), 0x21},
-            {btn(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER), 0x22},
-            {axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 16000, 0x24},
-            {axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 16000, 0x23},
-        };
-        for (auto &m : map) if (m.on) keys[m.vk] = 0x80;
-        if (btn(SDL_GAMEPAD_BUTTON_NORTH)) *menu = true;
-        // right stick click: one screenshot (snapshot/*.bmp next to the program), like F12
-        static bool r3Prev;
-        bool r3 = btn(SDL_GAMEPAD_BUTTON_RIGHT_STICK);
-        if (r3 && !r3Prev) {
-            g_shotPending = true;
-            CGraphic::m_Config.snapshot = 1;
-        }
-        r3Prev = r3;
-        if (btn(SDL_GAMEPAD_BUTTON_START) && btn(SDL_GAMEPAD_BUTTON_BACK)) {
-            fprintf(stderr, "quit (Start+Back)\n");
-            rt_profile_dump();
-            _exit(0);
-        }
-    }
-    SDL_free(ids);
-}
-
 // Waits until the next tick. SDL_DelayPrecise sleeps in 1 ms steps and spins through the last
 // one: on the handhelds that was most of the main thread's CPU time (heat, and the RK3326 then
 // clocks down). One sleep is accurate to ~0.1 ms on Linux, which is plenty (the display paces
@@ -668,7 +623,11 @@ NATIVE N_004074a0(void)
         const bool *state = SDL_GetKeyboardState(&n);
         for (int s = 0; s < n; s++)
             if (state[s]) if (uint8_t vk = VirtualKey((SDL_Scancode)s)) keys[vk] = 0x80;
-        GamepadKeys(keys, &menuButton);
+        if (GamepadKeys(keys, &menuButton, g_shotPending)) {
+            rt_profile_dump();
+            _exit(0);
+        }
+        if (g_shotPending) CGraphic::m_Config.snapshot = 1;
         g_snapshotKey = state[SDL_SCANCODE_F12];
         // test hook: RECOMP_EXIT_AFTER=<seconds> (tick time) quits; PGO builds write their
         // profile first (an alarm signal would kill the process before it does)
@@ -1128,30 +1087,6 @@ static std::string PrefDir()
     return d;
 }
 
-static std::string LoadSavedGameDir()
-{
-    std::string line, path = PrefDir() + "/game.ini";
-    if (FILE *f = fopen(path.c_str(), "r")) {
-        char buf[4096];
-        while (fgets(buf, sizeof(buf), f)) {
-            line = buf;
-            while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
-            if (line.rfind("gamedir=", 0) == 0) { fclose(f); return line.substr(8); }
-        }
-        fclose(f);
-    }
-    return "";
-}
-
-static void SaveGameDir(const std::string &dir)
-{
-    std::string path = PrefDir() + "/game.ini";
-    if (FILE *f = fopen(path.c_str(), "w")) {
-        fprintf(f, "gamedir=%s\n", dir.c_str());
-        fclose(f);
-    }
-}
-
 static bool IsDir(const std::string &p) { struct stat st; return stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode); }
 
 // perfect.exe, or perfect2.exe (the name earlier versions of this port used) when only that one
@@ -1272,7 +1207,7 @@ int main(int argc, char **argv)
         const char *e = getenv("DENGO_FINAL_DIR");
         if (e && *e) dir = e;
     }
-    if (dir.empty()) dir = LoadSavedGameDir();
+    if (dir.empty()) dir = LoadSavedGameDir(PrefDir());
 
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) { fprintf(stderr, "SDL_Init: %s\n", SDL_GetError()); return 1; }
 
@@ -1296,7 +1231,7 @@ int main(int argc, char **argv)
         if (!RunLauncher(ls, CheckGameDirForLauncher, prep)) return 0;
         SaveLauncherSettings(pref, ls);
         dir = ls.gameDir;
-        SaveGameDir(dir);
+        SaveGameDir(pref, dir);
         problem = CheckGameDir(dir, ExeFor(dir, ls.exePath));
     }
     if (!problem.empty()) {

@@ -91,7 +91,8 @@ struct GRAPHIC_CONFIG {
     int texsize = 2;        // max texture size: 0 = 256, 1 = 512, 2-3 = 1024
     int screffect = 7;      // non-zero keeps the previous frame available as texture slot 1
     int snapshot = 0;       // allow PrintScreen
-    int crop = 1;           // new: show only the game's 600x420 canvas, at 4:3 (0 = whole 640x480 target)
+    int crop = 1;           // 0 = whole 640x480 target
+    int cropX = 20, cropY = 30; // overscan margins in guest pixels
     int texdump = 0;        // new: write each new texture to <settings>/texdump/ (TexturePack.h)
     int texpack = 1;        // new: replace textures with the PNGs in <settings>/textures/
     int texpackmem = 1024;  // new: MB of decoded replacements kept for reuse
@@ -103,7 +104,7 @@ public:
     static constexpr uint32_t kNoPalette = 0x4000;
 
     // Setup / teardown
-    static bool LoadConfig(int argc = 0, char **argv = nullptr);  // graphics.ini in the pref path; "W"/"w" forces windowed
+    static bool LoadConfig(int argc = 0, char **argv = nullptr, const char *prefDir = nullptr);  // graphics.ini in the pref path; "W"/"w" forces windowed
     static bool Init(SDL_Window *window);
     static void Term();
     static bool Reset();                    // device loss does not exist with SDL GPU; kept for callers

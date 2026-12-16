@@ -150,6 +150,7 @@ LauncherSettings LoadLauncherSettings(const std::string &prefDir, const std::str
         else if (!SDL_strcasecmp(key.c_str(), "launcher")) s.showLauncher = v != 0;
         else if (!SDL_strcasecmp(key.c_str(), "exe")) s.exePath = val;
         else if (!SDL_strcasecmp(key.c_str(), "ddmax") && v > 0) s.ddMax = v;
+        else if (!SDL_strcasecmp(key.c_str(), "frameskip")) s.frameskip = SDL_clamp(atoi(val.c_str()), 0, 10);
         else if (!SDL_strcasecmp(key.c_str(), "maxfps")) s.maxfps = SDL_max((int)v, 0);
         else if (!SDL_strcasecmp(key.c_str(), "fps")) s.fpsCounter = v != 0;
     }
@@ -171,8 +172,9 @@ void SaveLauncherSettings(const std::string &prefDir, const LauncherSettings &s)
         {"aspect", aspect}, {"fullscreen", s.fullscreen ? "1" : "0"},
         {"crop", s.crop ? "1" : "0"}, {"launcher", s.showLauncher ? "1" : "0"},
         {"exe", s.exePath},             // empty: no value, the folder's perfect.exe
-        {"ddmax", ddmax}, {"maxfps", std::to_string(s.maxfps)},
+        {"maxfps", std::to_string(s.maxfps)},
     };
+    if (s.hasDrawDistance) values.push_back({"ddmax", ddmax});
     if (s.hasFpsCounter) values.push_back({"fps", s.fpsCounter ? "1" : "0"});
     std::string path = prefDir + "/graphics.ini";
     // "original" (the game's controller with its own timing) is kept while auto
@@ -180,7 +182,7 @@ void SaveLauncherSettings(const std::string &prefDir, const LauncherSettings &s)
     std::string key, val;
     for (auto &l : ReadLines(path))
         if (KeyOf(l, key, val) && !SDL_strcasecmp(key.c_str(), "drawdistance")) original = !SDL_strcasecmp(val.c_str(), "original");
-    if (!(original && s.drawDistance <= 0)) values.push_back({"drawdistance", draw});
+    if (s.hasDrawDistance && !(original && s.drawDistance <= 0)) values.push_back({"drawdistance", draw});
     UpdateIniValues(path, values);
 }
 
@@ -210,7 +212,7 @@ void UpdateIniValues(const std::string &path, const std::vector<std::pair<std::s
 bool RunLauncher(LauncherSettings &s, std::string (*checkDir)(const std::string &dir, const std::string &exe),
                  const LauncherPrepare *prep)
 {
-    SDL_Window *win = SDL_CreateWindow("Densha de GO! FINAL - Settings", (int)kW * 2, (int)kH * 2,
+    SDL_Window *win = SDL_CreateWindow((std::string(s.title) + " - Settings").c_str(), (int)kW * 2, (int)kH * 2,
                                        SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_RESIZABLE);
     if (!win) return true;                       // no launcher: start with the current settings
     SDL_Renderer *r = SDL_CreateRenderer(win, nullptr);
@@ -222,7 +224,8 @@ bool RunLauncher(LauncherSettings &s, std::string (*checkDir)(const std::string 
     // the rows shown (the fps counter only where the renderer has one)
     std::vector<int> rows;
     for (int i = FOLDER; i < START; i++)
-        if (i != FPSCOUNTER || s.hasFpsCounter) rows.push_back(i);
+        if ((i != FPSCOUNTER || s.hasFpsCounter) &&
+            (s.hasDrawDistance || (i != DRAW && i != MAXDIST))) rows.push_back(i);
     auto rowOf = [&](int item) {
         for (size_t k = 0; k < rows.size(); k++) if (rows[k] == item) return (int)k;
         return -1;
@@ -372,7 +375,7 @@ bool RunLauncher(LauncherSettings &s, std::string (*checkDir)(const std::string 
         SDL_FRect stripe = {0, 40, kW, 2};
         SetColor(r, kAccent);
         SDL_RenderFillRect(r, &stripe);
-        Text(r, kLabelX, 12, kText, "DENSHA DE GO! FINAL");
+        Text(r, kLabelX, 12, kText, s.title);
         Text(r, kLabelX, 24, kMuted, prep ? "Settings - and preparing the game" : "Settings - recompiled");
 
         char buf[160];
@@ -392,7 +395,7 @@ bool RunLauncher(LauncherSettings &s, std::string (*checkDir)(const std::string 
                 value = s.gameDir.empty() ? "(not set) - press Return" : Fit(s.gameDir, 33);
                 break;
             case EXE:
-                label = "perfect.exe";
+                label = s.exeName;
                 value = s.exePath.empty() ? "In the game folder (Return: other)" : Fit(s.exePath, 33);
                 break;
             case RESOLUTION:
@@ -509,4 +512,28 @@ bool RunLauncher(LauncherSettings &s, std::string (*checkDir)(const std::string 
     SDL_DestroyRenderer(r);
     SDL_DestroyWindow(win);
     return result;
+}
+
+std::string LoadSavedGameDir(const std::string &pref)
+{
+    std::string line, path = pref + "/game.ini";
+    if (FILE *f = fopen(path.c_str(), "r")) {
+        char buf[4096];
+        while (fgets(buf, sizeof(buf), f)) {
+            line = buf;
+            while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
+            if (line.rfind("gamedir=", 0) == 0) { fclose(f); return line.substr(8); }
+        }
+        fclose(f);
+    }
+    return "";
+}
+
+void SaveGameDir(const std::string &pref, const std::string &dir)
+{
+    std::string path = pref + "/game.ini";
+    if (FILE *f = fopen(path.c_str(), "w")) {
+        fprintf(f, "gamedir=%s\n", dir.c_str());
+        fclose(f);
+    }
 }

@@ -106,6 +106,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('exe', type=Path)
     parser.add_argument('build_dir', type=Path)
+    parser.add_argument('--generate-only', action='store_true')
+    parser.add_argument('--renderer', choices=('gpu', 'gl'), default='gpu')
     args = parser.parse_args()
     image = args.exe.read_bytes()
     if hashlib.sha256(image).hexdigest() != IMAGE_SHA256:
@@ -114,19 +116,11 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     source = out / 'startup.c'
     generate(PE(image), source)
-    host = RECOMP / 'host'
-    objects = []
-    for c_file in (source, host / 'runtime.c', host / 'win32.c'):
-        obj = out / (c_file.stem + '.o')
-        subprocess.run(['clang', '-O1', '-fno-strict-aliasing', '-Wno-parentheses-equality', '-I', RECOMP,
-                        '-Drt_import_sound=probe_extra_import', '-c', c_file, '-o', obj], check=True)
-        objects.append(obj)
-    renderer = RECOMP.parent / 'port/src/unb'
-    subprocess.run(['clang++', '-std=c++17', '-O2', '-I', RECOMP, '-I', renderer,
-                    RECOMP / 'nonbiri/probe.cpp', RECOMP / 'nonbiri/render.cpp', host / 'dsound.cpp', renderer / 'Graphic.cpp',
-                    renderer / 'Texture.cpp', renderer / 'TexturePack.cpp', renderer / 'Dma.cpp',
-                    renderer / 'Gs.cpp', renderer / 'Vertex.cpp',
-                    *objects, '-lSDL3', '-lm', '-pthread', '-o', out / 'nonbiri-startup'], check=True)
+    if args.generate_only:
+        return
+    subprocess.run(['make', '-C', RECOMP, '-j4', 'GAME=nonbiri', 'LTO=0', 'OPT=-O1',
+                    f'RENDERER={args.renderer}', f'NONBIRI_SRC={source}',
+                    f'OBJ={out}/obj-{args.renderer}', f'TARGET={out}/nonbiri-startup'], check=True)
 
 
 if __name__ == '__main__':

@@ -7,11 +7,15 @@
 static CVertex vertex;
 static CTexture textures;
 
-void init_guest_renderer()
+static bool pendingShot;
+
+void request_snapshot() { pendingShot = true; }
+
+void init_guest_renderer(float aspectX)
 {
     CGs::Reset();
     textures.Init();
-    vertex.Init(/*fixedFunctionLighting=*/true);
+    vertex.Init(/*fixedFunctionLighting=*/true, aspectX);
     CDma::SetVu1Handler(&vertex);
     CGraphic::SetDeferredPresent(true); // the guest renders on its task thread
 }
@@ -27,6 +31,11 @@ extern "C" void dma_chain(void)
         CGraphic::m_Config.snapshot = 1;
         shots = strchr(shots, ',');
         if (shots) ++shots;
+    }
+    if (channel == dma::VIF1 && pendingShot) {
+        pendingShot = false;
+        CGraphic::m_Config.snapshot = 1;
+        snapshot = true;
     }
     CDma::Send(channel, MEM, RD32(regs + 0x30), RD32(regs), snapshot);
     WR32(regs + 0x30, 0);

@@ -943,11 +943,11 @@ static CGraphicTexture *MakeRenderTarget(uint32_t w, uint32_t h)
 // ---------------------------------------------------------------------------------------------
 // Setup / teardown
 
-bool CGraphic::LoadConfig(int argc, char **argv)
+bool CGraphic::LoadConfig(int argc, char **argv, const char *prefDir)
 {
     // The original read HKCU\Software\TAITO\<game>; this reads the same keys from graphics.ini.
     // RECOMP_PREF_DIR replaces the settings folder (benchmarks and tests use their own)
-    const char *override = getenv("RECOMP_PREF_DIR");
+    const char *override = prefDir ? prefDir : getenv("RECOMP_PREF_DIR");
     char *pref = override ? SDL_strdup((std::string(override) + "/").c_str()) : SDL_GetPrefPath("TAITO", "DengoFinal");
     if (pref) {
         g_prefDir = pref;
@@ -1292,7 +1292,7 @@ static bool PresentTexture(SDL_GPUTexture *pScene, uint32_t w, uint32_t h)
         // scrwidth the 2D is stretched and the 3D aspect setting widens the view).
         float u0 = 0, v0 = 0, us = 1, vs = 1, aspect = (float)w / (float)h;
         if (CGraphic::m_Config.crop) {
-            u0 = 20.0f / 640.0f; v0 = 30.0f / 480.0f; us = 600.0f / 640.0f; vs = 420.0f / 480.0f;
+            u0 = CGraphic::m_Config.cropX / 640.0f; v0 = CGraphic::m_Config.cropY / 480.0f; us = 1 - 2*u0; vs = 1 - 2*v0;
         }
         float vw = SDL_min((float)sw, (float)sh * aspect), vh = vw / aspect;
         SDL_GPUColorTargetInfo color = {};

@@ -1,21 +1,53 @@
-// Linux host boundaries for the Ryojohen startup probe.
+// SDL host for Densha de GO! Ryojohen.
 #include "host/runtime.h"
 #include "Graphic.h"
 #include "host/keyboard.h"
 #include <stdio.h>
 #include <stdlib.h>
-#include <strings.h>
+#include "host/launcher.h"
+#include "host/overlay.h"
+#ifdef _WIN32
+extern "C" void rt_win_init(void);
+#endif
 
 extern "C" int rt_init(const char *exe, const char *game_dir);
 static SDL_Window *window;
-void init_guest_renderer();
+void init_guest_renderer(float aspectX);
+void request_snapshot();
+static LauncherSettings settings;
+static std::string preferences;
+static unsigned drawInterval = 1;
+static bool late;
+
+static void apply_options(const OverlayOptions &options)
+{
+    int fps = options.maxfps;
+    drawInterval = fps > 0 && fps < 60 ? SDL_clamp((60 + fps / 2) / fps, 1, 6) : 1;
+    CGraphic::SetFpsCounter(options.fpsCounter);
+}
 
 static constexpr uint32_t guestHwnd = 0x4b3bcc;
 static constexpr uint32_t guestWidth = 0x4b2120, guestHeight = 0x4b2124;
 
 extern "C" void probe_window(void)
 {
-    window = SDL_CreateWindow("Densha de GO! Ryojohen", RD32(guestWidth), RD32(guestHeight), 0);
+    SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+#ifdef RECOMP_GL
+    flags |= SDL_WINDOW_OPENGL;
+#ifdef __APPLE__
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+#else
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+#endif
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
+#endif
+    WR32(guestWidth, settings.scrWidth);
+    WR32(guestHeight, settings.scrHeight);
+    window = SDL_CreateWindow("Densha de GO! Ryojohen", settings.scrWidth, settings.scrHeight, flags);
     if (!window) {
         fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError());
         exit(1);
@@ -38,14 +70,18 @@ extern "C" void probe_graphics(void)
 {
     check_window_argument(0x406e82);
     auto &config = CGraphic::m_Config;
-    config.windowed = 1;  // keep the diagnostic in its own window
-    config.scrwidth = RD32(guestWidth);
-    config.scrheight = RD32(guestHeight);
     config.texformat = RD32(0x4b2134);
     config.texmodulate = RD32(0x4b2138);
     config.texsize = RD32(0x4b213c);
-    config.texpack = 0;
-    config.crop = 0;
+    CGraphic::LoadConfig(0, nullptr, preferences.c_str());
+    config.scrwidth = settings.scrWidth;
+    config.scrheight = settings.scrHeight;
+    // Keep the tram controls and speedometer inside the visible area.
+    config.cropX = 12;
+    config.cropY = 8;
+    config.windowed = 1;
+    config.crop = settings.crop;
+    if (settings.fullscreen) SDL_SetWindowFullscreen(window, true);
 
     if (!CGraphic::Init(window)) {
         fprintf(stderr, "CGraphic::Init failed: %s\n", CGraphic::GetLastError());
@@ -59,21 +95,18 @@ extern "C" void probe_graphics(void)
         WR32(slot + 20, CGraphic::kNoPalette);
     }
 
-    uint32_t before = CGraphic::GetDebugStats().presentedFrames;
-    if (!CGraphic::BeginFrame() ||
-        !CGraphic::Clear(d3d::CLEAR_TARGET | d3d::CLEAR_ZBUFFER, 0xff28649c, 1.0f) ||
-        !CGraphic::EndFrame() || CGraphic::GetDebugStats().presentedFrames == before) {
-        fprintf(stderr, "Diagnostic frame did not reach the swapchain: %s\n", CGraphic::GetLastError());
-        exit(1);
-    }
-    if (!SDL_WaitForGPUIdle(CGraphic::GetDevice())) {
-        fprintf(stderr, "GPU wait failed: %s\n", SDL_GetError());
-        exit(1);
-    }
-    init_guest_renderer();
-    WR32(0x6077d0, 0);  // last graphics HRESULT, S_OK
-    printf("CGraphic::Init hwnd=%08x: presented %dx%d diagnostic frame\n",
-           ARG(0), config.scrwidth, config.scrheight);
+    float aspect = settings.aspect > 0 ? settings.aspect : 4.0f * config.scrheight / (3.0f * config.scrwidth);
+    init_guest_renderer(aspect);
+    OverlayHost overlay{};
+    overlay.current.scrWidth = config.scrwidth;
+    overlay.current.scrHeight = config.scrheight;
+    overlay.current.maxfps = settings.maxfps;
+    overlay.current.fpsCounter = settings.fpsCounter;
+    overlay.iniPath = preferences + "/graphics.ini";
+    overlay.apply = apply_options;
+    apply_options(overlay.current);
+    OverlayInit(overlay);
+    WR32(0x6077d0, 0);
     RT_RETURN(1, 0);  // cdecl: WinMain removes the HWND
 }
 
@@ -89,7 +122,17 @@ extern "C" void open_movie(void)
 extern "C" uint8_t g_asyncKeys[256];
 
 // The SDL loop paces each guest tick. The original flip path asks whether to draw it.
-extern "C" void frame_due(void) { RT_RETURN(1, 0); }
+extern "C" void frame_due(void)
+{
+    static unsigned elapsed, skipped;
+    if (++elapsed < drawInterval) RT_RETURN(0, 0);
+    if (late && skipped < (unsigned)settings.frameskip) {
+        ++skipped;
+        RT_RETURN(0, 0);
+    }
+    elapsed = skipped = 0;
+    RT_RETURN(1, 0);
+}
 
 extern "C" void game_loop(void)
 {
@@ -98,11 +141,23 @@ extern "C" void game_loop(void)
     uint64_t period = hz > 0 ? (uint64_t)(1e9 / hz) : 0;
     uint64_t nextTick = SDL_GetTicksNS();
     uint64_t tick = 0;
+    const char *limit = getenv("RECOMP_EXIT_AFTER");
+    bool lastShot = false;
     for (;;) {
+        if (limit && tick >= atof(limit) * 60) break;
         SDL_Event event;
         bool quit = false;
-        while (SDL_PollEvent(&event))
+        while (SDL_PollEvent(&event)) {
             if (event.type == SDL_EVENT_QUIT) quit = true;
+            if (event.type == SDL_EVENT_GAMEPAD_ADDED) SDL_OpenGamepad(event.gdevice.which);
+            if (event.type == SDL_EVENT_GAMEPAD_REMOVED) {
+                if (auto *pad = SDL_GetGamepadFromID(event.gdevice.which)) SDL_CloseGamepad(pad);
+            }
+            if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat &&
+                (event.key.scancode == SDL_SCANCODE_F11 ||
+                 (event.key.scancode == SDL_SCANCODE_RETURN && (event.key.mod & SDL_KMOD_ALT))))
+                SDL_SetWindowFullscreen(window, !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN));
+        }
         if (quit) break;
         int count;
         const bool *keys = SDL_GetKeyboardState(&count);
@@ -111,7 +166,12 @@ extern "C" void game_loop(void)
             uint8_t vk = VirtualKey((SDL_Scancode)scan);
             if (vk && keys[scan]) g_asyncKeys[vk] = 0x80;
         }
+        bool menu = false, shot = false;
+        if (GamepadKeys(g_asyncKeys, &menu, shot, true)) break;
         ApplyScriptedKeys(g_asyncKeys, tick++ * 1000 / 60);
+        if (shot || (g_asyncKeys[0x7b] && !lastShot)) request_snapshot();
+        lastShot = g_asyncKeys[0x7b] != 0;
+        OverlayUpdate(g_asyncKeys, menu || g_asyncKeys[0x79]);
         memcpy(MEM + 0x605c70, g_asyncKeys, 256);
         rt_call(0x414ef0, 0, nullptr);
         CGraphic::PresentPending();
@@ -119,7 +179,8 @@ extern "C" void game_loop(void)
         nextTick += period;
         uint64_t now = SDL_GetTicksNS();
         if (nextTick > now) SDL_DelayNS(nextTick - now);
-        else nextTick = now;
+        late = period && now > nextTick + period;
+        if (now > nextTick + period * (settings.frameskip + 1)) nextTick = now;
         rt_enter();
     }
     rt_call(0x401470, 0, nullptr);  // stop the guest file worker
@@ -134,7 +195,7 @@ extern "C" void game_loop(void)
     _Exit(0);  // the process owns the detached DirectSound mixer
 }
 
-// The headless host exposes the local game directory on a single fixed drive.
+// The host exposes the local game directory on a single fixed drive.
 static void logical_drives(void)
 {
     if (ARG(0) < 5 || !ARG(1)) RT_RETURN(5, 8);
@@ -166,32 +227,81 @@ static void create_input(void)
 
 extern "C" RecompFn probe_extra_import(const char *name)
 {
-    if (!strcasecmp(name, "KERNEL32.DLL!GetLogicalDriveStringsA")) return logical_drives;
-    if (!strcasecmp(name, "KERNEL32.DLL!GetDriveTypeA")) return drive_type;
-    if (!strcasecmp(name, "DINPUT8.DLL!DirectInput8Create")) return create_input;
+    if (!SDL_strcasecmp(name, "KERNEL32.DLL!GetLogicalDriveStringsA")) return logical_drives;
+    if (!SDL_strcasecmp(name, "KERNEL32.DLL!GetDriveTypeA")) return drive_type;
+    if (!SDL_strcasecmp(name, "DINPUT8.DLL!DirectInput8Create")) return create_input;
     return rt_import_sound(name);
+}
+
+static std::string executable(const std::string &dir, const std::string &exe)
+{
+    return exe.empty() ? dir + "/nonbiri.exe" : exe;
+}
+
+static std::string check_install(const std::string &dir, const std::string &exe)
+{
+    SDL_PathInfo info;
+    if (dir.empty() || !SDL_GetPathInfo((dir + "/cddata").c_str(), &info) || info.type != SDL_PATHTYPE_DIRECTORY)
+        return "Choose the Ryojohen installation folder containing cddata.";
+    int status = rt_check_exe(executable(dir, exe).c_str());
+    if (status == RT_EXE_MISSING) return "Cannot find nonbiri.exe in the selected folder.";
+    if (status != RT_EXE_OK) return "This build requires the matching Ryojohen executable.";
+    return "";
 }
 
 int main(int argc, char **argv)
 {
-    if (argc != 3) {
-        fprintf(stderr, "usage: %s nonbiri.exe game-directory\n", argv[0]);
-        return 2;
-    }
-    char *pref = SDL_GetPrefPath("TAITO", "DengoRyojohen");
-    if (!pref) {
-        fprintf(stderr, "Cannot open preferences directory: %s\n", SDL_GetError());
-        return 1;
-    }
-    rt_set_appdata_dir(pref);
-    SDL_free(pref);
-    if (!rt_init(argv[1], argv[2])) return 1;
-    if (!SDL_Init(SDL_INIT_VIDEO)) {
+#ifdef _WIN32
+    rt_win_init();
+#endif
+    rt_install_crash_handler();
+    rt_reserve_guest_memory();
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return 1;
     }
-    rt_install_crash_handler();
-    rt_call(0x4929b7, 0, NULL);
-    fprintf(stderr, "guest returned before entering the game loop\n");
+    if (const char *dir = getenv("RECOMP_PREF_DIR")) preferences = dir;
+    else if (char *pref = SDL_GetPrefPath("TAITO", "DengoRyojohen")) {
+        preferences = pref;
+        SDL_free(pref);
+    }
+    if (preferences.empty() || !SDL_CreateDirectory(preferences.c_str())) return 1;
+    std::string dir, exe;
+    bool play = false, choose = false;
+    for (int i = 1; i < argc; ++i) {
+        std::string arg = argv[i];
+        if (arg == "--play") play = true;
+        else if (arg == "--settings" || arg == "--choose-folder") choose = true;
+        else if (dir.empty()) dir = arg;
+        else if (exe.empty()) exe = arg;
+        else return 2;
+    }
+    // Preserve the original developer command with the executable first.
+    if (!exe.empty() && dir.size() >= 4 && !SDL_strcasecmp(dir.c_str() + dir.size() - 4, ".exe")) {
+        dir.swap(exe);
+        play = !choose;
+    }
+    if (dir.empty()) dir = LoadSavedGameDir(preferences);
+    settings = LoadLauncherSettings(preferences, dir);
+    settings.title = "DENSHA DE GO! RYOJOHEN";
+    settings.exeName = "nonbiri.exe";
+    settings.hasDrawDistance = false;
+    settings.hasFpsCounter = CGraphic::HasFpsCounter();
+    if (!exe.empty()) settings.exePath = exe;
+    SDL_PumpEvents();
+    if (!play && (choose || settings.showLauncher || (SDL_GetModState() & SDL_KMOD_SHIFT) ||
+                  !check_install(dir, settings.exePath).empty())) {
+        if (!RunLauncher(settings, check_install)) return 0;
+        SaveLauncherSettings(preferences, settings);
+        SaveGameDir(preferences, settings.gameDir);
+    }
+    std::string error = check_install(settings.gameDir, settings.exePath);
+    if (!error.empty()) {
+        fprintf(stderr, "%s\n", error.c_str());
+        return 1;
+    }
+    rt_set_appdata_dir(preferences.c_str());
+    if (!rt_init(executable(settings.gameDir, settings.exePath).c_str(), settings.gameDir.c_str())) return 1;
+    rt_call(0x4929b7, 0, nullptr);
     return 1;
 }

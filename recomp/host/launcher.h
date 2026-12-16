@@ -5,6 +5,10 @@
 #include <vector>
 
 struct LauncherSettings {
+    const char *title = "DENSHA DE GO! FINAL";
+    const char *exeName = "perfect.exe";
+    bool hasDrawDistance = true;
+    int frameskip = 0;
     std::string gameDir;        // install folder (cddata + perfect.exe)
     std::string exePath;        // perfect.exe; empty = the one in gameDir
     int scrWidth = 640, scrHeight = 480;
@@ -46,3 +50,6 @@ std::vector<Resolution> Resolutions();
 // false for Quit.
 bool RunLauncher(LauncherSettings &s, std::string (*checkDir)(const std::string &dir, const std::string &exe),
                  const LauncherPrepare *prep = nullptr);
+
+std::string LoadSavedGameDir(const std::string &pref);
+void SaveGameDir(const std::string &pref, const std::string &dir);

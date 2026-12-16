@@ -43,6 +43,12 @@ endif
 GFX        := $(if $(filter gl,$(RENDERER)),GraphicGL,Graphic)
 GFXDEFS    := $(if $(filter gl,$(RENDERER)),-DRECOMP_GL,)
 # objects per renderer/target (native.o differs); OBJ=build/obj-<name> for cross builds
+GAME       ?= perfect
+ifeq ($(GAME),nonbiri)
+OBJ        ?= build/obj-nonbiri-$(RENDERER)
+TARGET     ?= nonbiri_recomp$(if $(filter gl,$(RENDERER)),_gl,)$(EXE)
+NONBIRI_SRC ?= build/nonbiri/startup.c
+endif
 OBJ        ?= build/obj$(if $(filter gl,$(RENDERER)),-gl,)
 TARGET     ?= perfect_recomp$(if $(filter gl,$(RENDERER)),_gl,)$(EXE)
 # ThinLTO for the translated code (cross-file inlining of small functions); LTO=0 to disable
@@ -56,6 +62,11 @@ TUNE       ?=
 GAME_SRC := $(wildcard build/game/*.c)
 GAME_OBJ := $(patsubst build/game/%.c,$(OBJ)/game/%.o,$(GAME_SRC))
 HOST_OBJ := $(OBJ)/host/runtime.o $(OBJ)/host/win32.o $(OBJ)/host/native.o $(OBJ)/host/launcher.o $(OBJ)/host/overlay.o $(OBJ)/host/d3dx.o $(OBJ)/host/dsound.o $(OBJ)/host/tasks.o
+ifeq ($(GAME),nonbiri)
+GAME_OBJ := $(OBJ)/game/startup.o
+HOST_OBJ := $(OBJ)/host/runtime.o $(OBJ)/host/win32.o $(OBJ)/nonbiri/probe.o $(OBJ)/nonbiri/render.o $(OBJ)/host/launcher.o $(OBJ)/host/overlay.o $(OBJ)/host/dsound.o
+$(OBJ)/host/win32.o: DEFS += -Drt_import_sound=probe_extra_import
+endif
 PORT_SRC := $(GFX) Texture TexturePack Gs Dma Vertex
 ifeq ($(WIN),1)
 HOST_OBJ += $(OBJ)/host/os_win.o
@@ -122,6 +133,16 @@ $(TARGET): $(GAME_OBJ) $(HOST_OBJ) $(PORT_OBJ) $(if $(filter 1,$(RECOMP_JIT)),$(
 NM         ?= llvm-nm
 $(OBJ)/jit-exports.def: $(HOST_OBJ) $(PORT_OBJ)
 	(echo EXPORTS; $(NM) -g --defined-only $(filter %.o,$^) | awk '$$3 ~ /^(N_|RT_|rt_)/ || $$3 == "R" {print $$3}' | sort -u) > $@
+
+ifeq ($(GAME),nonbiri)
+$(OBJ)/game/startup.o: $(NONBIRI_SRC) recomp_rt.h
+	@mkdir -p $(dir $@)
+	$(CC) $(TUNE) $(OPT) $(DEFS) $(LTOFLAGS) -g0 -w -fno-strict-aliasing -MMD -MP -I. -c "$<" -o $@
+
+$(OBJ)/nonbiri/%.o: nonbiri/%.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(TUNE) -std=c++17 -O2 $(DEFS) $(GFXDEFS) -Wall -MMD -MP -I. -I../port/src/unb $(SDL_CFLAGS) -c $< -o $@
+endif
 
 $(OBJ)/game/%.o: build/game/%.c recomp_rt.h
 	@mkdir -p $(dir $@)
