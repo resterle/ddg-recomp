@@ -216,44 +216,6 @@ extern "C" void N_game_loop(void)
     _Exit(0);  // the process owns the detached DirectSound mixer
 }
 
-// The host exposes the local game directory on a single fixed drive.
-static void logical_drives(void)
-{
-    if (ARG(0) < 5 || !ARG(1)) RT_RETURN(5, 8);
-    memcpy(MEM + ARG(1), "C:\\\0", 5);
-    RT_RETURN(4, 8);
-}
-
-static void drive_type(void) { RT_RETURN(3, 4); }
-
-// Keyboard input uses Win32 virtual keys. DirectInput enumerates optional game controllers.
-static void enum_controllers(void) { RT_RETURN(0, 20); }
-static void release_input(void)
-{
-    uint32_t object = ARG(0);
-    rt_heap_free(RD32(object));
-    rt_heap_free(object);
-    RT_RETURN(0, 4);
-}
-static void create_input(void)
-{
-    uint32_t table = rt_heap_alloc(5 * 4, 1);
-    uint32_t object = rt_heap_alloc(4, 1);
-    WR32(table + 8, rt_host_fn(release_input));
-    WR32(table + 16, rt_host_fn(enum_controllers));
-    WR32(object, table);
-    WR32(ARG(3), object);
-    RT_RETURN(0, 20);
-}
-
-extern "C" RecompFn probe_extra_import(const char *name)
-{
-    if (!SDL_strcasecmp(name, "KERNEL32.DLL!GetLogicalDriveStringsA")) return logical_drives;
-    if (!SDL_strcasecmp(name, "KERNEL32.DLL!GetDriveTypeA")) return drive_type;
-    if (!SDL_strcasecmp(name, "DINPUT8.DLL!DirectInput8Create")) return create_input;
-    return rt_import_sound(name);
-}
-
 static std::string ExeFor(const std::string &dir, const std::string &exe)
 {
     return exe.empty() ? dir + "/nonbiri.exe" : exe;

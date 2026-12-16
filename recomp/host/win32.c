@@ -352,7 +352,7 @@ static void imp_CreateDirectoryA(void)
 static void imp_GetModuleHandleA(void) { RT_RETURN(ARG(0) ? 0 : 0x400000u, 4); }
 static void imp_GetModuleFileNameA(void)
 {
-    const char *path = "C:\\perfect\\perfect.exe";
+    const char *path = "C:\\" RT_GAME_NAME "\\" RT_GAME_NAME ".exe";
     uint32_t n = (uint32_t)strlen(path);
     if (n >= ARG(2)) n = ARG(2) - 1;
     memcpy(MEM + ARG(1), path, n);
@@ -629,7 +629,7 @@ static uint32_t mem_string(const char *str)
     return a;
 }
 static void imp_GetVersion(void) { RT_RETURN(0x0a280105u, 0); }       // 5.1 build 2600: Windows XP
-static void imp_GetCommandLineA(void) { if (!g_cmdline) g_cmdline = mem_string("perfect.exe"); RT_RETURN(g_cmdline, 0); }
+static void imp_GetCommandLineA(void) { if (!g_cmdline) g_cmdline = mem_string(RT_GAME_NAME ".exe"); RT_RETURN(g_cmdline, 0); }
 static void imp_GetStartupInfoA(void) { memset(MEM + ARG(0), 0, 68); WR32(ARG(0), 68); RT_RETURN(0, 4); }
 static void imp_GetEnvironmentStrings(void) { if (!g_env) g_env = mem_string(""); RT_RETURN(g_env, 0); }   // empty block: "\0\0"
 static void imp_GetEnvironmentStringsW(void) { RT_RETURN(0, 0); }   // fall back to the A version
@@ -781,6 +781,10 @@ RecompFn rt_import(const char *name)
 {
     for (size_t i = 0; i < sizeof(g_imps) / sizeof(g_imps[0]); i++)
         if (!strcasecmp(g_imps[i].name, name)) return g_imps[i].fn;
+#ifdef RECOMP_NONBIRI
+    RecompFn fn = nonbiri_import(name);
+    if (fn) return fn;
+#endif
     return rt_import_sound(name);
 }
 

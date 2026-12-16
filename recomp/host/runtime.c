@@ -721,9 +721,9 @@ void rt_map_path(const char *win, char *host, int max)
             rt_fix_case(host, (int)strlen(g_appDataDir));
             return;
         }
-        // strip the fake install directory GetModuleFileName reported ("/perfect/")
-        const char *k = strstr(rel, "/perfect/");
-        rel = k ? k + 9 : rel;
+        // GetModuleFileName reports a virtual install directory at the drive root.
+        static const char prefix[] = RT_GAME_NAME "/";
+        if (!strncasecmp(rel, prefix, sizeof(prefix) - 1)) rel += sizeof(prefix) - 1;
     }
     while (*rel == '/') rel++;
     snprintf(host, max, "%s/%s", g_gameDir, rel);

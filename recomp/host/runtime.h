@@ -83,6 +83,13 @@ uint32_t rt_strlen(uint32_t a);
 void rt_strcpy_to(uint32_t dst, const char *src);   // writes a C string into MEM
 void rt_strget(uint32_t src, char *dst, int max);   // reads a C string from MEM
 
+#ifdef RECOMP_NONBIRI
+#define RT_GAME_NAME "nonbiri"
+RecompFn nonbiri_import(const char *name);
+#else
+#define RT_GAME_NAME "perfect"
+#endif
+
 // Win32 shim and natives
 void rt_win32_init(void);
 RecompFn rt_import(const char *name);               // NULL if not implemented

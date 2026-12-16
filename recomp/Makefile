@@ -64,8 +64,8 @@ GAME_OBJ := $(patsubst build/game/%.c,$(OBJ)/game/%.o,$(GAME_SRC))
 HOST_OBJ := $(OBJ)/host/runtime.o $(OBJ)/host/win32.o $(OBJ)/host/native.o $(OBJ)/host/launcher.o $(OBJ)/host/overlay.o $(OBJ)/host/d3dx.o $(OBJ)/host/dsound.o $(OBJ)/host/tasks.o
 ifeq ($(GAME),nonbiri)
 GAME_OBJ := $(OBJ)/game/startup.o
-HOST_OBJ := $(OBJ)/host/runtime.o $(OBJ)/host/win32.o $(OBJ)/nonbiri/probe.o $(OBJ)/nonbiri/render.o $(OBJ)/host/launcher.o $(OBJ)/host/overlay.o $(OBJ)/host/dsound.o
-$(OBJ)/host/win32.o: DEFS += -Drt_import_sound=probe_extra_import
+HOST_OBJ := $(OBJ)/host/runtime.o $(OBJ)/host/win32.o $(OBJ)/nonbiri/probe.o $(OBJ)/nonbiri/render.o $(OBJ)/nonbiri/windows.o $(OBJ)/host/launcher.o $(OBJ)/host/overlay.o $(OBJ)/host/dsound.o
+DEFS += -DRECOMP_NONBIRI
 endif
 PORT_SRC := $(GFX) Texture TexturePack Gs Dma Vertex
 ifeq ($(WIN),1)
