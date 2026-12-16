@@ -149,6 +149,10 @@ LauncherSettings LoadLauncherSettings(const std::string &prefDir, const std::str
         else if (!SDL_strcasecmp(key.c_str(), "crop")) s.crop = v != 0;
         else if (!SDL_strcasecmp(key.c_str(), "launcher")) s.showLauncher = v != 0;
         else if (!SDL_strcasecmp(key.c_str(), "exe")) s.exePath = val;
+        else if (!SDL_strcasecmp(key.c_str(), "aspecty") && v > 0) s.aspectY = v;
+        else if (!SDL_strcasecmp(key.c_str(), "ddmin") && v > 0) s.ddMin = v;
+        else if (!SDL_strcasecmp(key.c_str(), "ddload") && v > 0) s.ddLoad = SDL_clamp(v, 0.2f, 1.5f);
+        else if (!SDL_strcasecmp(key.c_str(), "okidist") && v > 0) s.okiDist = v;
         else if (!SDL_strcasecmp(key.c_str(), "ddmax") && v > 0) s.ddMax = v;
         else if (!SDL_strcasecmp(key.c_str(), "frameskip")) s.frameskip = SDL_clamp(atoi(val.c_str()), 0, 10);
         else if (!SDL_strcasecmp(key.c_str(), "maxfps")) s.maxfps = SDL_max((int)v, 0);

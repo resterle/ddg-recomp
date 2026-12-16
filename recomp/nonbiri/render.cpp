@@ -4,19 +4,21 @@
 #include "Gs.h"
 #include "Vertex.h"
 
-static CVertex vertex;
+static CVertex g_vertex;
+#include "host/frame_dma.h"
 static CTexture textures;
 
 static bool pendingShot;
 
 void request_snapshot() { pendingShot = true; }
 
-void init_guest_renderer(float aspectX)
+void init_guest_renderer(float aspectX, float aspectY)
 {
+    DmaStart();
     CGs::Reset();
     textures.Init();
-    vertex.Init(/*fixedFunctionLighting=*/true, aspectX);
-    CDma::SetVu1Handler(&vertex);
+    g_vertex.Init(/*fixedFunctionLighting=*/true, aspectX, aspectY);
+    CDma::SetVu1Handler(&g_vertex);
     CGraphic::SetDeferredPresent(true); // the guest renders on its task thread
 }
 
@@ -25,19 +27,13 @@ extern "C" void N_dma_chain(void)
     uint32_t channel = ARG(0);
     if (channel >= CDma::kChannels) RT_Fatal("invalid DMA channel", channel);
     uint32_t regs = 0x60aa90 + channel * 0x90;
-    static const char *shots = getenv("RECOMP_SHOT_AFTER");
-    bool snapshot = channel == dma::VIF1 && shots && SDL_GetTicks() >= atof(shots) * 1000;
+    DmaSync();
+    bool snapshot = channel == dma::VIF1 && pendingShot;
     if (snapshot) {
-        CGraphic::m_Config.snapshot = 1;
-        shots = strchr(shots, ',');
-        if (shots) ++shots;
-    }
-    if (channel == dma::VIF1 && pendingShot) {
         pendingShot = false;
         CGraphic::m_Config.snapshot = 1;
-        snapshot = true;
     }
-    CDma::Send(channel, MEM, RD32(regs + 0x30), RD32(regs), snapshot);
+    SubmitChain(channel, RD32(regs + 0x30), RD32(regs), snapshot);
     WR32(regs + 0x30, 0);
     WR32(regs, RD32(regs) & ~dma::CHCR_STR);
     RT_RETURN(0, 0);
@@ -47,6 +43,7 @@ extern "C" void N_dma_chain(void)
 // The second set also updates the shared PRMODECONT, COLCLAMP and DTHE registers.
 extern "C" void N_swap_draw_env(void)
 {
+    DmaSync();
     uint32_t dc = ARG(0), field = ARG(1);
     const uint32_t displayRegs[] = {0x607a08, 0x607a10, 0x607a28, 0x607a30, 0x607a50};
     for (unsigned i = 0; i < 5; ++i)
@@ -70,23 +67,27 @@ extern "C" void N_swap_draw_env(void)
 
 extern "C" void N_texture_load(void)
 {
+    DmaSync();
     RT_RETURN(textures.Load(reinterpret_cast<TXMHEADER *>(MEM + ARG(0)), ARG(1) != 0), 8);
 }
 
 extern "C" void N_texture_unload(void)
 {
+    DmaSync();
     if (ARG(0)) textures.Unload(reinterpret_cast<TXMHEADER *>(MEM + ARG(0)));
     RT_RETURN(0, 4);
 }
 
 extern "C" void N_texture_update(void)
 {
+    DmaSync();
     RT_RETURN(textures.Update(reinterpret_cast<TXMHEADER *>(MEM + ARG(0)), MEM + ARG(1),
                               (int)ARG(2), (int)ARG(3)), 16);
 }
 
 extern "C" void N_model_register(void)
 {
+    DmaSync();
     uint8_t *model = MEM + ARG(0);
     uint32_t list = ARG(1);
     std::vector<TXMHEADER *> records;
@@ -95,18 +96,20 @@ extern "C" void N_model_register(void)
         if (records.size() <= index) records.resize(index + 1);
         records[index] = reinterpret_cast<TXMHEADER *>(MEM + RD32(list + 8 * index));
     }
-    RT_RETURN(vertex.RegisterModel(model, records.data(), records.size(), &textures), 12);
+    RT_RETURN(g_vertex.RegisterModel(model, records.data(), records.size(), &textures), 12);
 }
 
 extern "C" void N_model_unregister(void)
 {
-    if (ARG(0)) vertex.UnregisterModel(MEM + ARG(0));
+    DmaSync();
+    if (ARG(0)) g_vertex.UnregisterModel(MEM + ARG(0));
     RT_RETURN(1, 4);
 }
 
 // CGraphic::SetGamma is cdecl. Keep the guest's saved value in sync.
 extern "C" void N_gamma()
 {
+    DmaSync();
     float gamma = RDF32(R.esp + 4);
     if (gamma > 0 && ARG(1)) WRF32(0x4b2100, gamma);
     RT_RETURN(CGraphic::SetGamma(gamma, ARG(1) != 0), 0);
@@ -125,3 +128,7 @@ extern "C" void N_transform_vec2()
     memcpy(MEM + dst, result, sizeof(result));
     RT_RETURN(dst, 12);
 }
+
+void sync_guest_renderer() { DmaSync(); }
+uint64_t render_load_ns() { return RenderLoadNs(); }
+double dma_wait_ms() { return DmaWaitMs(); }

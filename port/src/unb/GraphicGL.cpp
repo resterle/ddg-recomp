@@ -3155,11 +3155,12 @@ bool CGraphic::Init(SDL_Window *window)
     auto sx = [w](int v) { return (int)((uint32_t)v * w / 640); };
     auto sy = [h](int v) { return (int)((uint32_t)v * h / 480); };
     g->viewport[0] = {0, 0, (int)w, (int)h};
-    g->viewport[1] = {sx(20), sy(30), sx(600), sy(420)};
-    g->border[0] = {0, 0, (int)w, sy(30)};
-    g->border[1] = {0, sy(450), (int)w, (int)h - sy(450)};
-    g->border[2] = {0, sy(30), sx(20), sy(420)};
-    g->border[3] = {sx(620), sy(30), (int)w - sx(620), sy(420)};
+    int x = m_Config.cropX, y = m_Config.cropY;
+    g->viewport[1] = {sx(x), sy(y), sx(640 - 2*x), sy(480 - 2*y)};
+    g->border[0] = {0, 0, (int)w, sy(y)};
+    g->border[1] = {0, sy(480 - y), (int)w, (int)h - sy(480 - y)};
+    g->border[2] = {0, sy(y), sx(x), sy(480 - 2*y)};
+    g->border[3] = {sx(640 - x), sy(y), (int)w - sx(640 - x), sy(480 - 2*y)};
     return true;
 }
 

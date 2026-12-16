@@ -48,9 +48,10 @@ void Multiply(float out[4][4], const float a[4][4], const float b[4][4])
 
 } // namespace
 
-bool CVertex::Init(bool fixedFunctionLighting, float aspectX)
+bool CVertex::Init(bool fixedFunctionLighting, float aspectX, float aspectY)
 {
     m_aspectX = aspectX;
+    m_aspectY = aspectY / 0.5f;
     m_fixedFunctionLighting = fixedFunctionLighting;
     m_Models.clear();
     m_Const = MeshConstants();
@@ -275,6 +276,8 @@ void CVertex::Camera(const uint8_t *data)
     Multiply(m_WorldToScreen, a, b);
     if (m_aspectX != 1.0f)
         for (auto &row : m_WorldToScreen) row[0] *= m_aspectX;
+    if (m_aspectY != 1.0f)
+        for (auto &row : m_WorldToScreen) row[1] *= m_aspectY;
     // c2-c4: light colour matrix at +0x140, transposed.
     float lc[4][4];
     LoadMatrix(lc, data + 0x140);

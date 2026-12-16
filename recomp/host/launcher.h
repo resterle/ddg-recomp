@@ -8,6 +8,8 @@ struct LauncherSettings {
     const char *title = "DENSHA DE GO! FINAL";
     const char *exeName = "perfect.exe";
     int frameskip = 0;
+    float aspectY = 0.5f;
+    float ddMin = 0.45f, ddLoad = 0.8f, okiDist = 0.4f;
     std::string gameDir;        // install folder (cddata + perfect.exe)
     std::string exePath;        // perfect.exe; empty = the one in gameDir
     int scrWidth = 640, scrHeight = 480;

@@ -63,82 +63,7 @@ static uint64_t TickMs() { return g_tickCount * 1000 / 60; }
 #define NATIVE extern "C" void
 
 // ---------------------------------------------------------------------------------------------
-// Asynchronous frame chains (GL renderer with its render thread). The frame driver task sends the
-// frame built during the previous tick (sceDmaSend from the flip, 0x419270) and the other tasks
-// then build the next one into the other half of the game's double-buffered packet memory (PS2
-// heritage: DMA ran beside the CPU there). Walking the chain (VIF, VU1 packets, GS, recording
-// the draws) took about as long as the game logic on the R36H, one after the other on the game
-// thread; the DMA thread now walks it while the game computes the next tick. The game reuses the
-// chain's memory right after the send (black frames when it was walked in place), so the send
-// copies the chain first (CDma::Flatten). Data that ref tags point to inside registered model
-// packets (most of the chain's bytes) is read in place, as those change only with model
-// (un)registration; RECOMP_DMA_COPYREFS=1 copies them too. Everything from game
-// code that reaches the packet path's state (CGs, CVertex, CTexture, CGraphic) waits for the
-// chain first (DmaSync), so it happens in the original order: the next send, the GS draw
-// environment swap, texture and model (un)loading, viewport and gamma. RECOMP_ASYNC_DMA=0 turns
-// it off.
-#ifdef RECOMP_GL
-static bool g_asyncDma;
-static std::mutex g_dmaLock;
-static std::condition_variable g_dmaCv;
-static bool g_dmaPending;                           // a chain is queued or being walked
-static struct { uint32_t chcr; bool shot; } g_dmaJob;
-static std::vector<CDma::Segment> g_dmaSegs;       // the chain at the send (CDma::Flatten)
-static std::vector<uint8_t> g_dmaCopy;
-static uint64_t g_dmaWaitNs, g_dmaCopyNs;          // game thread: waiting for the DMA thread, copying chains (RECOMP_TRACE_TICKS)
-static std::atomic<uint64_t> g_dmaChainNs;         // DMA thread: time of the last chain (DrawLoadTick)
-
-static void DmaMain()
-{
-    for (;;) {
-        std::unique_lock<std::mutex> lk(g_dmaLock);
-        g_dmaCv.wait(lk, [] { return g_dmaPending; });
-        auto job = g_dmaJob;
-        lk.unlock();
-        uint64_t t0 = SDL_GetTicksNS();
-        CDma::SendSegments(g_dmaSegs, g_dmaCopy, job.chcr, job.shot);
-        g_dmaChainNs = SDL_GetTicksNS() - t0;
-        lk.lock();
-        g_dmaPending = false;
-        g_dmaCv.notify_all();
-    }
-}
-
-static void DmaSync()
-{
-    if (!g_asyncDma) return;
-    uint64_t t0 = SDL_GetTicksNS();
-    std::unique_lock<std::mutex> lk(g_dmaLock);
-    g_dmaCv.wait(lk, [] { return !g_dmaPending; });
-    g_dmaWaitNs += SDL_GetTicksNS() - t0;
-}
-
-static double DmaWaitMs()                           // per tick of the last 600, then reset
-{
-    double ms = g_dmaWaitNs / 600 / 1e6;
-    if (g_asyncDma) fprintf(stderr, "dma thread: game thread waited %.2f ms/tick, copied chains %.2f ms/tick\n", ms, g_dmaCopyNs / 600 / 1e6);
-    g_dmaWaitNs = g_dmaCopyNs = 0;
-    return ms;
-}
-
-static void DmaStart()
-{
-    const char *e = getenv("RECOMP_ASYNC_DMA");
-    g_asyncDma = CGraphic::Threaded() && !(e && atoi(e) == 0);
-    if (g_asyncDma) std::thread([] {
-#if defined(__linux__)
-        pthread_setname_np(pthread_self(), "dma");
-#elif defined(__APPLE__)
-        pthread_setname_np("dma");
-#endif
-        DmaMain();
-    }).detach();
-}
-#else
-static void DmaSync() {}
-static void DmaStart() {}
-static double DmaWaitMs() { return 0; }
-#endif
+#include "frame_dma.h"
 
 // ---------------------------------------------------------------------------------------------
 // Graphics (CGraphic, Graphic.cpp)
@@ -378,21 +303,7 @@ NATIVE N_004145b0(void)
     if (idx == 1 && g_shotPending && CACHED_ENV("RECOMP_SHOT_TRACE")) CGs::traceKicks = 2000;
     if (idx == 1) g_shotPending = false;
     uint64_t r0 = SDL_GetTicksNS(), i0 = rt_thread_instructions();
-#ifdef RECOMP_GL
-    if (idx == 1 && g_asyncDma) {
-        std::lock_guard<std::mutex> lk(g_dmaLock);
-        uint64_t c0 = SDL_GetTicksNS();
-        static const bool copyRefs = getenv("RECOMP_DMA_COPYREFS") && atoi(getenv("RECOMP_DMA_COPYREFS"));
-        CDma::Flatten(MEM, RD32(ch + 0x30), g_dmaSegs, g_dmaCopy, [](const uint8_t *p, size_t n) {
-            return !copyRefs && g_vertex.InModelPackets(p, n);
-        });
-        g_dmaCopyNs += SDL_GetTicksNS() - c0;
-        g_dmaJob = {RD32(ch), shot};
-        g_dmaPending = true;
-        g_dmaCv.notify_all();
-    } else
-#endif
-    CDma::Send(idx, MEM, RD32(ch + 0x30), RD32(ch), shot);
+    SubmitChain(idx, RD32(ch + 0x30), RD32(ch), shot);
     g_renderNs += SDL_GetTicksNS() - r0;
     g_renderInstr += rt_thread_instructions() - i0;
     WR32(ch, RD32(ch) & ~0x100u);
@@ -459,7 +370,7 @@ static uint64_t g_tickLateNs, g_tickPeriodNs;  // how late the current tick star
 // period): the game thread's work over the ticks of a frame (it includes waiting for the DMA and
 // render threads when they fall behind), the DMA thread's last chain, and the renderer's slowest
 // stage (CGraphic::FrameLoadNs: list thread, render thread + waiting for the GPU).
-static constexpr int kLoadFrame = 525;
+#include "frame_clock.h"
 static bool g_ddAuto;
 static uint32_t g_ddLoadSum, g_ddLoadMax, g_ddLoadTicks;     // RECOMP_TRACE_TICKS
 static double g_ddPowSum;
@@ -467,23 +378,10 @@ static double g_ddPowSum;
 static void DrawLoadTick(uint64_t busyNs, uint64_t periodNs)
 {
     if (!g_ddAuto) return;
-    if (!periodNs) periodNs = 16666667;
-    static uint64_t ring[6];
-    static uint32_t n;
-    uint32_t k = SDL_min(g_drawInterval, 6u);
-    ring[n++ % 6] = busyNs;
-    uint64_t game = 0;
-    for (uint32_t i = 0; i < k; i++) game += ring[(n - 1 - i) % 6];
-    uint64_t frameNs = periodNs * k, stage = 0;
-#ifdef RECOMP_GL
-    stage = SDL_max((uint64_t)g_dmaChainNs, CGraphic::FrameLoadNs());
-#endif
-    uint64_t worst = SDL_max(game, stage);
-    uint32_t load = (uint32_t)SDL_min(worst * kLoadFrame / frameNs, (uint64_t)(8 * kLoadFrame));
-    // smoothed over ~16 ticks: single frames vary by a factor of two or more
-    static uint32_t smooth16;           // 16 x the smoothed load
-    smooth16 = smooth16 ? smooth16 - smooth16 / 16 + load : load * 16;
-    WR32(0x7ffc0018, smooth16 / 16);    // plan.SETTING_DD_LOAD
+    uint32_t load;
+    uint64_t game;
+    uint32_t average = FrameLoad(busyNs, periodNs, g_drawInterval, RenderLoadNs(), load, game);
+    WR32(0x7ffc0018, average);    // plan.SETTING_DD_LOAD
     g_ddLoadSum += load;
     g_ddLoadMax = SDL_max(g_ddLoadMax, load);
     g_ddLoadTicks++;
@@ -502,7 +400,7 @@ static void DrawLoadTick(uint64_t busyNs, uint64_t periodNs)
 #else
         uint64_t dma = 0, gfx = 0;
 #endif
-        fprintf(stderr, "dd t=%.2f load %u smoothed %u (game %.1f dma %.1f gfx %.1f ms) pow %.3f speed %.2f\n", TickMs() / 1000.0, load, smooth16 / 16,
+        fprintf(stderr, "dd t=%.2f load %u smoothed %u (game %.1f dma %.1f gfx %.1f ms) pow %.3f speed %.2f\n", TickMs() / 1000.0, load, average,
                 game / 1e6, dma / 1e6, gfx / 1e6, pow, speed);
     }
 }
@@ -546,25 +444,7 @@ static void TraceTasks()
 NATIVE N_004075a0(void)
 {
     static int skipped;
-    static uint32_t sinceDraw;
-    if (++sinceDraw < g_drawInterval) RT_RETURN(0, 0);     // between maxfps frames: logic only
-    bool draw = !(g_frameskipMax > 0 && g_tickPeriodNs && g_tickLateNs > g_tickPeriodNs && skipped < g_frameskipMax);
-    // test hook: RECOMP_FORCE_SKIP=<n> skips n frames after every drawn one (a slow device's pattern)
-    static const int forced = getenv("RECOMP_FORCE_SKIP") ? atoi(getenv("RECOMP_FORCE_SKIP")) : 0;
-    if (forced > 0) draw = skipped >= forced;
-#ifdef RECOMP_GL
-    // GL render thread still drawing the previous frame: skip this one unless it should be done by
-    // the time this frame is built (the game thread then waits a few ms at EndFrame, which keeps
-    // the render thread busy: frames every ~37 ms instead of every third tick, 50 ms). Long waits
-    // (a scenery change's uploads take a few hundred ms on Mali) are skipped however long they
-    // last; nothing in the game reads the skip counter but this limiter.
-    else if (draw && g_frameskipMax > 0) {
-        static const uint64_t aheadNs = (uint64_t)((getenv("RECOMP_GL_AHEAD_MS") ? atof(getenv("RECOMP_GL_AHEAD_MS")) : 10.0) * 1e6);
-        if (CGraphic::FrameBusyNs() > aheadNs) draw = false;
-    }
-#endif
-    if (draw) { skipped = 0; sinceDraw = 0; }
-    else { skipped++; g_framesSkipped++; }
+    bool draw = FrameDue(g_drawInterval, g_frameskipMax, g_tickPeriodNs, g_tickLateNs, skipped, g_framesSkipped);
     WR32(0x670ad8, (uint32_t)skipped);          // frames skipped so far
     RT_RETURN(draw ? 1 : 0, 0);
 }
@@ -573,20 +453,6 @@ NATIVE N_004075a0(void)
 // Window, WinMain and the message loop
 
 NATIVE N_00406f70(void) { RT_RETURN(1, 0); }       // CreateMainWindow: the host created the window
-
-// Waits until the next tick. SDL_DelayPrecise sleeps in 1 ms steps and spins through the last
-// one: on the handhelds that was most of the main thread's CPU time (heat, and the RK3326 then
-// clocks down). One sleep is accurate to ~0.1 ms on Linux, which is plenty (the display paces
-// the frames); elsewhere SDL's precise delay.
-static void DelayTick(uint64_t ns)
-{
-#ifdef __linux__
-    struct timespec ts = {(time_t)(ns / 1000000000ull), (long)(ns % 1000000000ull)};
-    while (nanosleep(&ts, &ts) != 0 && errno == EINTR) {}
-#else
-    SDL_DelayPrecise(ns);
-#endif
-}
 
 // 0x4074a0: runs on the main thread until the program quits. The original pumped Windows
 // messages and, when idle, copied the keyboard state to 0x6708e0, ran the vsync/pad hook
