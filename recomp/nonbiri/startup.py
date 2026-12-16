@@ -12,7 +12,7 @@ sys.path.insert(0, str(RECOMP))
 from capstone.x86 import X86_OP_IMM
 from exepatch import c_table
 from pe import PE
-from x86lift import Lifter, LiftError
+from x86lift import Lifter
 
 IMAGE_SHA256 = "152b579d32e8ea829e786b6e971ed7a7959c50aca847c0a48be2ac6820a2cf0a"
 WINDOW = 0x4069f0
@@ -21,12 +21,10 @@ MESSAGE_LOOP = 0x407020
 # Native CreateThread receives these three guest callback addresses.
 SOUND_WORKERS = {0x408f70, 0x408fe0, 0x4090d0}
 SOUND_TERM = 0x408c50
-# Calls in WinMain's error paths and after the input boundary.
-OUTSIDE_PROBE = {0x40b330, 0x477cc4, 0x475336,
-                 0x414c70}
-
-
 def callback_candidate(pe, target):
+    # This aligned pointer is into a CRT data table embedded in .text.
+    if target == 0x488f50:
+        return False
     code = pe.sections[0]
     return (code['va'] < target < code['va'] + len(code['raw'])
             and target % 16 == 0
@@ -36,6 +34,7 @@ def callback_candidate(pe, target):
 
 def generate(pe, out, *, split=False):
     native = {WINDOW: "N_probe_window", GRAPHICS: "N_probe_graphics", MESSAGE_LOOP: "N_game_loop",
+              0x403440: "N_gamma", 0x47f3f0: "N_transform_vec2",
               0x406160: "N_open_movie", 0x407100: "N_frame_due", 0x412100: "N_dma_chain", 0x4129f0: "N_swap_draw_env",
               0x409f70: "N_texture_load", 0x40a020: "N_texture_unload", 0x40a350: "N_texture_update",
               0x40f6b0: "N_model_register", 0x40f7c0: "N_model_unregister"}
@@ -53,7 +52,7 @@ def generate(pe, out, *, split=False):
                 if callback_candidate(pe, target):
                     roots.add(target)
     roots.difference_update(native)
-    lifter = Lifter(pe, roots | set(native) | OUTSIDE_PROBE, native)
+    lifter = Lifter(pe, roots | set(native), native)
     # The route camera scales four clipping/fog distances by 0x55c1d8.
     # Both branches overwrite the prior value. A zero host setting passes
     # through the original pair (including the object scale at 0x55c0e0).
@@ -72,22 +71,16 @@ def generate(pe, out, *, split=False):
     while todo:
         addr = todo.pop()
         refs = set()
-        try:
-            if addr in OUTSIDE_PROBE:
-                raise LiftError("outside startup probe")
-            body, instructions = lifter.function(addr)
-            # Game tasks and RPC callbacks often only occur as pointer immediates.
-            for instruction in instructions.values():
-                if instruction.mnemonic not in ('mov', 'push', 'and'):
-                    continue
-                op = instruction.operands[-1]
-                if op.type == X86_OP_IMM:
-                    target = op.imm & 0xffffffff
-                    if callback_candidate(pe, target):
-                        refs.add(target)
-        except LiftError as error:
-            body = (f'RtRet F_{addr:08x}(RT_PARAMS) {{ RT_Fatal('
-                    f'{json.dumps(str(error))}, 0x{addr:x}); RT_RET(); }}')
+        body, instructions = lifter.function(addr)
+        # Game tasks and RPC callbacks often only occur as pointer immediates.
+        for instruction in instructions.values():
+            if instruction.mnemonic not in ('mov', 'push', 'and'):
+                continue
+            op = instruction.operands[-1]
+            if op.type == X86_OP_IMM:
+                target = op.imm & 0xffffffff
+                if callback_candidate(pe, target):
+                    refs.add(target)
         functions[addr] = body
         refs.update(int(a, 16) for a in re.findall(r'\bF_([0-9a-f]{8})\b', body))
         todo.update(refs - functions.keys() - native.keys())

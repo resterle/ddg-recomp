@@ -103,3 +103,25 @@ extern "C" void N_model_unregister(void)
     if (ARG(0)) vertex.UnregisterModel(MEM + ARG(0));
     RT_RETURN(1, 4);
 }
+
+// CGraphic::SetGamma is cdecl. Keep the guest's saved value in sync.
+extern "C" void N_gamma()
+{
+    float gamma = RDF32(R.esp + 4);
+    if (gamma > 0 && ARG(1)) WRF32(0x4b2100, gamma);
+    RT_RETURN(CGraphic::SetGamma(gamma, ARG(1) != 0), 0);
+}
+
+// D3DXVec2Transform, including the SSE implementation's addition order.
+// Read all input before writing because the result may alias the source.
+extern "C" void N_transform_vec2()
+{
+    uint32_t dst = ARG(0), src = ARG(1), matrix = ARG(2);
+    float x = RDF32(src), y = RDF32(src + 4), result[4];
+    for (unsigned i = 0; i < 4; ++i) {
+        uint32_t p = matrix + 4 * i;
+        result[i] = (x * RDF32(p) + RDF32(p + 48)) + y * RDF32(p + 16);
+    }
+    memcpy(MEM + dst, result, sizeof(result));
+    RT_RETURN(dst, 12);
+}
