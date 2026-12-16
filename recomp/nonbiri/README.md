@@ -1,23 +1,42 @@
-# Densha de GO! Ryojohen on Linux
+# Densha de GO! Ryojohen
 
-This Linux developer target runs the Ryojohen executable through its original CRT, WinMain and game task scheduler. The SDL renderer draws the menus, tram, trackside scenery, signals and cab instruments. Use the arrow keys to navigate menus, Enter to confirm and Escape to return.
+Use the PC installation containing `nonbiri.exe` and `cddata`. The translator checks the SHA-256 of the supported executable (`152b579d32e8ea829e786b6e971ed7a7959c50aca847c0a48be2ac6820a2cf0a`). The runtime verifies the mapped image. Leave the game files in place after building.
 
-From the repo root, with Clang and Clang++, the SDL3 headers and library, a Vulkan-capable display, and Python with the pinned Capstone dependency, run
+## Play
+
+Open `nonbiri_recomp`, select the game folder, adjust settings and press Start. The release builds compile the game locally on the first launch and cache the result. Personal builds already contain translated code. Keep those binaries and archives private.
+
+- Pass a folder as the first argument to preselect it. Use `--settings` or hold Shift on startup for the launcher, or `--play` for direct launch. A second path can select a separate executable.
+- Settings and saves use SDL’s `TAITO/DengoRyojohen` preferences directory. On Linux this defaults to `~/.local/share/TAITO/DengoRyojohen`. Set `RECOMP_PREF_DIR` to isolate a test profile or `DENGO_RYOJOHEN_DIR` to supply a game folder.
+- F10 or Y opens the in-game settings. Changes to draw distance and the frame cap apply immediately. Resolution changes apply on restart. F11 or Alt+Enter toggles fullscreen. F12 or R3 saves a BMP under `snapshot/` in the working directory.
+- The simulation runs at 60 Hz. In `graphics.ini`, `maxfps` caps drawing at 30, 20 or 15 (0 allows 60). `frameskip` limits consecutive skipped draws when running late. `drawdistance = auto` adjusts scenery range using measured work per tick up to `ddmax` (default 1.0). Use a number for a fixed distance, or `original` for the game's own 0.44 and 0.50 presets. The OpenGL renderer also offers an FPS counter.
+
+## Build and test
+
+For a personal Linux build, install Make, Clang, SDL3 development files, pkg-config and the Python dependencies from [requirements.txt](../requirements.txt). From the repository root run
 
 ```sh
-game=/home/frankier/densha/isos/H_nonbiri
+game=/path/to/H_nonbiri
 out="$HOME/.scratch/nonbiri-startup"
 python3 recomp/nonbiri/startup.py "$game/nonbiri.exe" "$out"
-(cd "$out" && ./nonbiri-startup "$game/nonbiri.exe" "$game")
+"$out/nonbiri-startup" "$game" --settings
 ```
 
-For a headless run with Mesa software Vulkan, set `SDL_VIDEODRIVER=offscreen` and `SDL_AUDIODRIVER=dummy`. Set `RECOMP_SHOT_AFTER=2,8,20` to save frames after the requested wall-clock seconds under `snapshot/` in the working directory. Script keyboard presses with `RECOMP_KEYS`, for example `15000:0d,18000:28,20000:0d` for Enter, Down and Enter at the indicated game-clock milliseconds.
+Add `--renderer gl` to the Python command for OpenGL ES 3 instead of SDL GPU on Vulkan. The original `nonbiri-startup EXE FOLDER` command still starts directly.
 
-The builder checks the executable's SHA-256 and the runtime checks the mapped image. Generated C and the native binary belong in the scratch build directory. Supply the installation directory containing the game's assets as the second runtime argument. SDL stores user data under the TAITO/DengoRyojohen preferences directory.
+For the regular package builds, the Docker wrapper and new builder kits recognize the filename `nonbiri.exe`. For example, run `./docker-build.sh desktop "$game/nonbiri.exe"` or replace `desktop` with `handheld`. The latter produces `ddg-recomp-nonbiri-arm64.zip`. Put both the executable and the cddata folder in `ddg-recomp-nonbiri/gamedata/` on the device.
+
+To use the platform scripts directly, first run `RECOMP_GAME=nonbiri NONBIRI_EXE="$game/nonbiri.exe" python3 recomp/build_game.py`. Then run `GAME=nonbiri sh recomp/linux/build-desktop.sh` or `GAME=nonbiri sh recomp/windows/build-cross.sh`. The three desktop `build-release.sh` scripts also accept `GAME=nonbiri` and build without an executable. Their packages contain the first-run translator.
+
+Linux x86-64 has been tested with Vulkan and OpenGL, including a local LLVM first-run build on Vulkan. Windows, macOS, handheld performance and the standalone release packages still need verification. Mode and route coverage is partial. Unimplemented Win32 calls and untranslated guest routines can still stop the game.
+
+Run `python3 recomp/nonbiri/smoke.py BINARY "$game"` with an offscreen-capable driver to exercise startup, settings, snapshots and shutdown in an isolated profile. For longer headless runs use `SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy`. `RECOMP_SHOT_AFTER=2,8,20` captures frames at wall-clock seconds. `RECOMP_KEYS=15000:0d,18000:28,20000:0d` sends Enter, Down and Enter at the given simulation milliseconds. `RECOMP_EXIT_AFTER` uses simulation seconds.
 
 ## Driving
 
 Select 入門編 for a guided run or 運転乗務 for regular service. The first railway is 伊予鉄道 (Iyo Railway). The instructor in のんびり入門 walks through a trip from JR Matsuyama Station to Ōkaidō.
+
+On a gamepad, use the D-pad or left stick for arrows, A or Start for Enter, B or Back for Escape and X for the horn. The shoulders operate the two doors and the triggers send V and C for camera control. Start+Back exits.
 
 With the default Keyboard A layout, Q and W operate the doors. Close both when prompted and wait for the cab indicator to light. Hold Left to release brake pressure, then tap Down to add one power notch at a time. Tap Up to reduce power. Hold Right to apply the brake and release the key to hold the pressure. Enter announces the next stop, Space sounds the horn and V changes the view.
 
