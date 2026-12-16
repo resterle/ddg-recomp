@@ -4,7 +4,7 @@
 # (linux/Dockerfile; that image runs under qemu, where compiling the game would take hours).
 # Same output as build.sh: recomp/build/arm64/ports/ and recomp/build/ddg-recomp-arm64.zip.
 # Needs docker with qemu binfmt for arm64 (only to build ddg-recomp-arm64 once, sysroot-arm64.sh).
-# linux/perfect.profdata is used when present (PGO_MODE=off ignores it).
+# linux/$GAME.profdata is used when present (PGO_MODE=off ignores it).
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/../game.sh"
@@ -15,14 +15,14 @@ jobs=$(nproc)
 docker image inspect ddg-recomp-cross >/dev/null 2>&1 || docker build -t ddg-recomp-cross "$here/cross"
 sh "$here/sysroot-arm64.sh"
 pgo=''
-if [ "$GAME" = perfect ] && [ "${PGO_MODE:-auto}" != off ] && [ -f "$here/perfect.profdata" ]; then
-    pgo='-fprofile-use=/src/recomp/linux/perfect.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin'
-    echo "profile-guided build (linux/perfect.profdata)"
+if [ "${PGO_MODE:-auto}" != off ] && [ -f "$here/$GAME.profdata" ]; then
+    pgo="-fprofile-use=/src/recomp/linux/$GAME.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin"
+    echo "profile-guided build (linux/$GAME.profdata)"
 fi
 docker run --rm -u "$(id -u):$(id -g)" -v "$root:/src" -w /src/recomp ddg-recomp-cross sh -ec "
     sr=/src/recomp/$sysroot
     rm -f build/arm64$suffix/${binary}
-    make GAME=$GAME -j$jobs RENDERER=gl OPT='-O2' TUNE='-mcpu=cortex-a35' PGOFLAGS='$pgo' OBJ=build/obj-arm64-cross$suffix \
+    make GAME=$GAME -j$jobs RENDERER=gl OPT='-O2' TUNE='-mcpu=cortex-a35' PGOFLAGS='$pgo' OBJ=build/obj-arm64-cross$suffix${pgo:+-pgo} \
         TARGET=build/arm64$suffix/${binary} MEMBASE=0x400000000 \
         CC=\"clang-16 --target=aarch64-linux-gnu --sysroot=\$sr\" CXX=\"clang++-16 --target=aarch64-linux-gnu --sysroot=\$sr\" \
         SDL_PREFIX=\$sr/opt/sdl3 SDL_LIBS=\"-L\$sr/opt/sdl3/lib -lSDL3\" \

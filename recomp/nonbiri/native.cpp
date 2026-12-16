@@ -13,6 +13,9 @@ extern "C" void rt_win_init(void);
 #endif
 
 extern "C" int rt_init(const char *exe, const char *game_dir);
+#ifdef RECOMP_PGO_GEN
+extern "C" int __llvm_profile_write_file(void);
+#endif
 static SDL_Window *window;
 void init_guest_renderer(float aspectX, float aspectY);
 void sync_guest_renderer();
@@ -64,7 +67,7 @@ static void apply_options(const OverlayOptions &options)
 static constexpr uint32_t guestHwnd = 0x4b3bcc;
 static constexpr uint32_t guestWidth = 0x4b2120, guestHeight = 0x4b2124;
 
-extern "C" void N_probe_window(void)
+extern "C" void N_create_window(void)
 {
     SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
     flags |= RendererWindowFlags();
@@ -89,7 +92,7 @@ static void check_window_argument(uint32_t returnAddress)
     }
 }
 
-extern "C" void N_probe_graphics(void)
+extern "C" void N_init_graphics(void)
 {
     check_window_argument(0x406e82);
     auto &config = CGraphic::m_Config;
@@ -166,6 +169,8 @@ extern "C" void N_game_loop(void)
     const char *dumps = getenv("RECOMP_MEMDUMP");
     unsigned dump = 0;
     const char *spikes = getenv("RECOMP_TRACE_SPIKES");
+    bool tracePad = getenv("RECOMP_TRACE_PAD") != nullptr;
+    bool tracePresent = getenv("RECOMP_TRACE_PRESENT") != nullptr;
     const char *limit = getenv("RECOMP_EXIT_AFTER");
     bool lastShot = false;
     for (;;) {
@@ -215,10 +220,20 @@ extern "C" void N_game_loop(void)
         }
         if (shot || (g_asyncKeys[0x7b] && !lastShot)) request_snapshot();
         lastShot = g_asyncKeys[0x7b] != 0;
-        OverlayUpdate(g_asyncKeys, menu || g_asyncKeys[0x79]);
+        menu |= g_asyncKeys[0x79] != 0;
+        g_asyncKeys[0x79] = 0;
+        OverlayUpdate(g_asyncKeys, menu);
+        if (tracePad && tick % 15 == 0) {
+            uint32_t mode = RD32(0x605dd8);
+            float speed = (mode & 0xffff) == 10 ? RDF32(0x7d5aec) * 3.6f : 0;
+            fprintf(stderr, "pad t=%llu mode=%u enter=%u brake=%u power=%u speed=%.2f\n",
+                    (unsigned long long)ms, mode, g_asyncKeys[13], RD32(0x7d34c0), RD32(0x7d34c4), speed);
+        }
         memcpy(MEM + 0x605c70, g_asyncKeys, 256);
         rt_call(0x414ef0, 0, nullptr);
-        CGraphic::PresentPending();
+        bool presented = CGraphic::PresentPending();
+        if (tracePresent && presented)
+            fprintf(stderr, "present tick=%llu\n", (unsigned long long)tick);
         uint64_t work = SDL_GetTicksNS() - started;
         update_distance(work);
         busy += work;
@@ -248,6 +263,10 @@ extern "C" void N_game_loop(void)
     puts("CSound::Term returned after shutting down three sound workers");
     CGraphic::Term();
     SDL_DestroyWindow(window);
+    rt_profile_dump();
+#ifdef RECOMP_PGO_GEN
+    fprintf(stderr, "profile written: %d\n", __llvm_profile_write_file());
+#endif
     fflush(nullptr);
     _Exit(0);  // the process owns the detached DirectSound mixer
 }
@@ -270,12 +289,33 @@ static std::string check_install(const std::string &dir, const std::string &exe)
     return "";
 }
 
+// Early Linux builds used the preference directory itself as AppData.
+// Copy the old memory card once. Never replace a newer card or remove the old one.
+static bool prepare_saves()
+{
+    const std::string app = preferences + "/AppData";
+    const std::string folder = "/TAITO/nonbiri/BISLPM-65148ryojou";
+    const std::string card = folder + "/BISLPM-65148ryojou";
+    const std::string dest = app + card;
+    SDL_PathInfo info;
+    if (!SDL_CreateDirectory(app.c_str())) return false;
+    if (!SDL_GetPathInfo(dest.c_str(), &info) && SDL_GetPathInfo((preferences + card).c_str(), &info)) {
+        if (!SDL_CreateDirectory((app + folder).c_str()) ||
+            !SDL_CopyFile((preferences + card).c_str(), (dest + ".tmp").c_str()) ||
+            !SDL_RenamePath((dest + ".tmp").c_str(), dest.c_str())) return false;
+        fprintf(stderr, "Imported legacy save into %s\n", dest.c_str());
+    }
+    rt_set_appdata_dir(app.c_str());
+    return true;
+}
+
 int main(int argc, char **argv)
 {
 #ifdef _WIN32
     rt_win_init();
 #endif
     rt_install_crash_handler();
+    rt_profile_start();
     rt_reserve_guest_memory();
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
@@ -288,11 +328,12 @@ int main(int argc, char **argv)
     }
     if (preferences.empty() || !SDL_CreateDirectory(preferences.c_str())) return 1;
     std::string dir, exe;
-    bool play = false, choose = false;
+    bool play = false, choose = false, windowed = false;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "--play") play = true;
         else if (arg == "--settings" || arg == "--choose-folder") choose = true;
+        else if (arg == "W" || arg == "w") windowed = true;
         else if (dir.empty()) dir = arg;
         else if (exe.empty()) exe = arg;
         else return 2;
@@ -310,6 +351,8 @@ int main(int argc, char **argv)
     settings.title = "DENSHA DE GO! RYOJOHEN";
     settings.exeName = "nonbiri.exe";
     settings.hasFpsCounter = CGraphic::HasFpsCounter();
+    if (const char *override = getenv("DENGO_RYOJOHEN_EXE"))
+        if (*override) settings.exePath = override;
     if (!exe.empty()) settings.exePath = exe;
     SDL_PumpEvents();
     bool show = choose || settings.showLauncher || (SDL_GetModState() & SDL_KMOD_SHIFT) ||
@@ -332,7 +375,11 @@ int main(int argc, char **argv)
 #ifdef RECOMP_JIT
     if (!rt_jit_ensure(ExeFor(settings.gameDir, settings.exePath).c_str())) return 1;
 #endif
-    rt_set_appdata_dir(preferences.c_str());
+    if (windowed) settings.fullscreen = false;
+    if (!prepare_saves()) {
+        fprintf(stderr, "Cannot prepare Ryojohen saves: %s\n", SDL_GetError());
+        return 1;
+    }
     if (!rt_init(ExeFor(settings.gameDir, settings.exePath).c_str(), settings.gameDir.c_str())) return 1;
     rt_call(0x4929b7, 0, nullptr);
     return 1;

@@ -75,7 +75,7 @@ TARGETS = {
 }
 
 # the translator: what build_game.py imports and reads
-TRANSLATOR = ['nonbiri/__init__.py', 'nonbiri/startup.py', 'nonbiri/indirect.txt',
+TRANSLATOR = ['nonbiri/__init__.py', 'nonbiri/build.py', 'nonbiri/indirect.txt',
               'build_game.py', 'exepatch.py', 'pe.py', 'plan.py', 'x86lift.py', 'recomp_rt.h',
               'data/funcs.tsv', 'data/functions.tsv', 'data/reach_all.txt', 'data/ddgmodernizer-final.txt',
               'data/ddgmodernizer-LICENSE.md', 'build/discovered.txt', 'builder/builder.py']
@@ -160,7 +160,8 @@ def build_target(name, t, zig):
     obj = os.path.join('build', 'kit-obj', name)
     shutil.rmtree(os.path.join(RECOMP, obj), ignore_errors=True)
     cc = '%s cc -target %s' % (zig, t['zig_target'])
-    pgo = ' '.join(PGO).format(target=os.path.join(RECOMP, 'linux')) if t['pgo'] else ''
+    profile = [arg.replace('perfect.profdata', t.get('game', 'perfect') + '.profdata') for arg in PGO]
+    pgo = ' '.join(profile).format(target=os.path.join(RECOMP, 'linux')) if t['pgo'] else ''
     env = dict(os.environ, ZIG_GLOBAL_CACHE_DIR=os.path.join(CACHE, 'zig-global'))
     print('== %s: host and port objects' % name)
     subprocess.run(['make', '-C', RECOMP, '-j%d' % (os.cpu_count() or 4), 'hostobjs', 'RENDERER=' + t['renderer'],
@@ -180,7 +181,7 @@ def build_target(name, t, zig):
     for dst, src in t['files'].items():
         shutil.copy(os.path.join(RECOMP, src), os.path.join(tdir, dst))
     tune = [t['tune']] if t['tune'] else []
-    pgo = PGO if t['pgo'] else []
+    pgo = profile if t['pgo'] else []
     # the game code: the Makefile's rule for build/game/*.c (OPT -O2, LTO, -g0 -w -fno-strict-aliasing)
     cfg = {
         'description': t['description'],
@@ -284,9 +285,12 @@ def ryojohen_target(base):
     files = dict(base['files'])
     files.pop('perfect.profdata', None)
     files['README.txt'] = 'nonbiri/README-release.txt'
+    pgo = base['pgo'] and os.path.isfile(os.path.join(RECOMP, 'linux/nonbiri.profdata'))
+    if pgo:
+        files['nonbiri.profdata'] = 'linux/nonbiri.profdata'
     package = {'name': path(base['package']['name']),
                'files': [[path(dst), src, mode] for dst, src, mode in base['package']['files']]}
-    return dict(base, game='nonbiri', binary='nonbiri_recomp', pgo=False,
+    return dict(base, game='nonbiri', binary='nonbiri_recomp', pgo=pgo,
                 files=files, package=package, next_steps=path(base['next_steps']))
 
 

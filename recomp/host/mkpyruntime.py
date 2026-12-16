@@ -29,7 +29,7 @@ TRANSLATOR = ['build_game.py', 'exepatch.py', 'pe.py', 'plan.py', 'x86lift.py', 
               'build/discovered.txt']
 
 if os.environ.get('RECOMP_GAME') == 'nonbiri':
-    TRANSLATOR += ['nonbiri/__init__.py', 'nonbiri/startup.py', 'nonbiri/indirect.txt']
+    TRANSLATOR += ['nonbiri/__init__.py', 'nonbiri/build.py', 'nonbiri/indirect.txt']
 
 # built-in modules the interpreter's own start-up needs (CPython 3.12 Modules/Setup.bootstrap and
 # the fixed entries of config.c)

@@ -2,7 +2,7 @@
 # Builds the aarch64 Linux version (OpenGL ES renderer) in Docker and packages it for
 # PortMaster-style handheld firmwares (ArkOS etc.):  recomp/linux/build.sh
 # Output: recomp/build/arm64/ports/  (copy its contents to the SD card's ports folder)
-# With recomp/linux/perfect.profdata present (made by pgo.sh) the build is profile-guided.
+# With recomp/linux/$GAME.profdata present (made by pgo.sh) the build is profile-guided.
 # PGO_MODE=gen builds the instrumented binary pgo.sh uses (build/arm64-pgogen, not packaged);
 # PGO_MODE=off ignores the profile.
 set -e
@@ -14,17 +14,15 @@ jobs=$(sysctl -n hw.ncpu 2>/dev/null || nproc)
 mode=${PGO_MODE:-auto}
 tune='-mcpu=cortex-a35'
 ldx=''
-if [ "$GAME" = nonbiri ]; then
-    obj=build/obj-arm64$suffix; out=build/arm64$suffix; pgo=; mode=off
-elif [ "$mode" = gen ]; then
-    # RECOMP_PGO_GEN: RECOMP_EXIT_AFTER writes the profile before quitting
-    obj=build/obj-arm64-pgogen; out=build/arm64-pgogen; pgo='-fprofile-generate -DRECOMP_PGO_GEN'
-elif [ "$mode" != off ] && [ -f "$here/perfect.profdata" ]; then
-    obj=build/obj-arm64-pgo; out=build/arm64
-    pgo='-fprofile-use=/src/recomp/linux/perfect.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin'
-    echo "profile-guided build (linux/perfect.profdata)"
-else
-    obj=build/obj-arm64; out=build/arm64; pgo=''
+out=build/arm64$suffix
+obj=build/obj-arm64$suffix
+pgo=''
+if [ "$mode" = gen ]; then
+    obj=$obj-pgogen; out=$out-pgogen; pgo='-fprofile-generate -DRECOMP_PGO_GEN'
+elif [ "$mode" != off ] && [ -f "$here/$GAME.profdata" ]; then
+    obj=$obj-pgo
+    pgo="-fprofile-use=/src/recomp/linux/$GAME.profdata -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin"
+    echo "profile-guided build (linux/$GAME.profdata)"
 fi
 docker image inspect ddg-recomp-arm64 >/dev/null 2>&1 || docker build --platform linux/arm64 -t ddg-recomp-arm64 "$here"
 docker run --rm --platform linux/arm64 -v "$root:/src" -w /src/recomp ddg-recomp-arm64 sh -ec "
