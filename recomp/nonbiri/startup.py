@@ -54,6 +54,15 @@ def generate(pe, out, *, split=False):
                     roots.add(target)
     roots.difference_update(native)
     lifter = Lifter(pe, roots | set(native) | OUTSIDE_PROBE, native)
+    # The route camera scales four clipping/fog distances by 0x55c1d8.
+    # Both branches overwrite the prior value. A zero host setting passes
+    # through the original pair (including the object scale at 0x55c0e0).
+    lifter.imm_overrides = {
+        addr: f'RD32(0x7ffc0008u) ? RD32(0x{slot:x}u) : 0x{default:x}u'
+        for addr, slot, default in (
+            (0x46c9eb, 0x7ffc0008, 0x3ee147ae), (0x46c9f5, 0x7ffc000c, 0x3eb33333),
+            (0x46c9fc, 0x7ffc0008, 0x3f000000), (0x46ca06, 0x7ffc000c, 0x3ecccccd))
+    }
     lifter.intrinsics = False
     lifter.NATIVE_FPU_SIG = {}  # FINAL's native helpers have different addresses.
     lifter.inline_leaves = False

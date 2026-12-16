@@ -144,7 +144,7 @@ LauncherSettings LoadLauncherSettings(const std::string &prefDir, const std::str
         if (!SDL_strcasecmp(key.c_str(), "scrwidth") && v > 0) s.scrWidth = (int)v;
         else if (!SDL_strcasecmp(key.c_str(), "scrheight") && v > 0) s.scrHeight = (int)v;
         else if (!SDL_strcasecmp(key.c_str(), "aspect")) s.aspect = SDL_strcasecmp(val.c_str(), "auto") ? v : 0;
-        else if (!SDL_strcasecmp(key.c_str(), "drawdistance")) s.drawDistance = SDL_strcasecmp(val.c_str(), "auto") && v > 0 ? v : 0;
+        else if (!SDL_strcasecmp(key.c_str(), "drawdistance")) s.drawDistance = !SDL_strcasecmp(val.c_str(), "original") ? -1 : (v > 0 ? v : 0);
         else if (!SDL_strcasecmp(key.c_str(), "fullscreen")) s.fullscreen = v != 0;
         else if (!SDL_strcasecmp(key.c_str(), "crop")) s.crop = v != 0;
         else if (!SDL_strcasecmp(key.c_str(), "launcher")) s.showLauncher = v != 0;
@@ -174,7 +174,7 @@ void SaveLauncherSettings(const std::string &prefDir, const LauncherSettings &s)
         {"exe", s.exePath},             // empty: no value, the folder's perfect.exe
         {"maxfps", std::to_string(s.maxfps)},
     };
-    if (s.hasDrawDistance) values.push_back({"ddmax", ddmax});
+    values.push_back({"ddmax", ddmax});
     if (s.hasFpsCounter) values.push_back({"fps", s.fpsCounter ? "1" : "0"});
     std::string path = prefDir + "/graphics.ini";
     // "original" (the game's controller with its own timing) is kept while auto
@@ -182,7 +182,7 @@ void SaveLauncherSettings(const std::string &prefDir, const LauncherSettings &s)
     std::string key, val;
     for (auto &l : ReadLines(path))
         if (KeyOf(l, key, val) && !SDL_strcasecmp(key.c_str(), "drawdistance")) original = !SDL_strcasecmp(val.c_str(), "original");
-    if (s.hasDrawDistance && !(original && s.drawDistance <= 0)) values.push_back({"drawdistance", draw});
+    if (!(original && s.drawDistance <= 0)) values.push_back({"drawdistance", draw});
     UpdateIniValues(path, values);
 }
 
@@ -224,8 +224,7 @@ bool RunLauncher(LauncherSettings &s, std::string (*checkDir)(const std::string 
     // the rows shown (the fps counter only where the renderer has one)
     std::vector<int> rows;
     for (int i = FOLDER; i < START; i++)
-        if ((i != FPSCOUNTER || s.hasFpsCounter) &&
-            (s.hasDrawDistance || (i != DRAW && i != MAXDIST))) rows.push_back(i);
+        if (i != FPSCOUNTER || s.hasFpsCounter) rows.push_back(i);
     auto rowOf = [&](int item) {
         for (size_t k = 0; k < rows.size(); k++) if (rows[k] == item) return (int)k;
         return -1;
@@ -414,6 +413,7 @@ bool RunLauncher(LauncherSettings &s, std::string (*checkDir)(const std::string 
             case DRAW:
                 label = "Draw distance";
                 if (s.drawDistance > 0) snprintf(buf, sizeof(buf), "%.2f   fixed", s.drawDistance);
+                else if (s.drawDistance < 0) snprintf(buf, sizeof(buf), "Original");
                 else snprintf(buf, sizeof(buf), "Auto (by load)");
                 value = buf;
                 arrows = true;

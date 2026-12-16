@@ -19,9 +19,36 @@ static LauncherSettings settings;
 static std::string preferences;
 static unsigned drawInterval = 1;
 static bool late;
+static float distanceScale = 0.5f;
+static float frameLoad = 0.8f;
+
+// Ryojohen has two fixed camera presets, both using about 80% of the
+// camera range for placed objects. Preserve that ratio when overriding.
+static void set_distance(float value)
+{
+    WRF32(0x7ffc0008, value);
+    WRF32(0x7ffc000c, value * 0.8f);
+}
+
+static void update_distance(uint64_t workNs)
+{
+    if (settings.drawDistance != 0) return;
+    // Average work per 60 Hz simulation tick, including non-drawing ticks
+    // at lower frame caps. Ignore the host's pacing sleep and loading spikes.
+    float load = SDL_min(2.0f, workNs * 60.0e-9f);
+    frameLoad += (load - frameLoad) / 30;
+    float step = frameLoad > 0.90f ? -0.006f : frameLoad < 0.72f ? 0.002f : 0;
+    distanceScale = SDL_clamp(distanceScale + step, 0.44f, settings.ddMax);
+    set_distance(distanceScale);
+}
 
 static void apply_options(const OverlayOptions &options)
 {
+    settings.ddMax = SDL_clamp(options.ddMax, 0.5f, 1.5f);
+    settings.drawDistance = options.drawDistance;
+    if (options.drawDistance > 0) distanceScale = SDL_clamp(options.drawDistance, 0.2f, 2.0f);
+    else distanceScale = SDL_min(distanceScale, settings.ddMax);
+    set_distance(options.drawDistance < 0 ? 0 : distanceScale);
     int fps = options.maxfps;
     drawInterval = fps > 0 && fps < 60 ? SDL_clamp((60 + fps / 2) / fps, 1, 6) : 1;
     CGraphic::SetFpsCounter(options.fpsCounter);
@@ -89,6 +116,9 @@ extern "C" void N_probe_graphics(void)
     OverlayHost overlay{};
     overlay.current.scrWidth = config.scrwidth;
     overlay.current.scrHeight = config.scrheight;
+    overlay.current.drawDistance = settings.drawDistance;
+    overlay.current.ddMax = settings.ddMax;
+    overlay.drawDistanceNow = [] { return distanceScale; };
     overlay.current.maxfps = settings.maxfps;
     overlay.current.fpsCounter = settings.fpsCounter;
     overlay.iniPath = preferences + "/graphics.ini";
@@ -134,6 +164,7 @@ extern "C" void N_game_loop(void)
     bool lastShot = false;
     for (;;) {
         if (limit && tick >= atof(limit) * 60) break;
+        uint64_t started = SDL_GetTicksNS();
         SDL_Event event;
         bool quit = false;
         while (SDL_PollEvent(&event)) {
@@ -164,6 +195,7 @@ extern "C" void N_game_loop(void)
         memcpy(MEM + 0x605c70, g_asyncKeys, 256);
         rt_call(0x414ef0, 0, nullptr);
         CGraphic::PresentPending();
+        update_distance(SDL_GetTicksNS() - started);
         rt_leave();
         nextTick += period;
         uint64_t now = SDL_GetTicksNS();
@@ -279,7 +311,6 @@ int main(int argc, char **argv)
     settings = LoadLauncherSettings(preferences, dir);
     settings.title = "DENSHA DE GO! RYOJOHEN";
     settings.exeName = "nonbiri.exe";
-    settings.hasDrawDistance = false;
     settings.hasFpsCounter = CGraphic::HasFpsCounter();
     if (!exe.empty()) settings.exePath = exe;
     SDL_PumpEvents();

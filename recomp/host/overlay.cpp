@@ -99,11 +99,7 @@ uint64_t g_lastDraw;
 
 const int kFrameRates[] = {0, 30, 20, 15};          // maxfps; 0 = 60
 
-bool RowShown(int r)
-{
-    if (r == DRAW || r == DDMAX) return g_host.drawDistanceNow != nullptr;
-    return r != FPS || CGraphic::HasFpsCounter();
-}
+bool RowShown(int r) { return r != FPS || CGraphic::HasFpsCounter(); }
 
 std::string Fmt(const char *f, double v)
 {
@@ -231,7 +227,7 @@ bool OverlayUpdate(uint8_t *keys, bool menuButton)
     if (!g_open) {
         if (pressed) {
             g_open = true;
-            if (!RowShown(g_sel)) g_sel = FRAMERATE;
+            if (!RowShown(g_sel)) g_sel = DRAW;
             Draw();
         } else if (g_waitRelease) {
             bool any = menuButton;
