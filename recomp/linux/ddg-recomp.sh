@@ -17,11 +17,16 @@ if [ -f "$controlfolder/control.txt" ]; then
 fi
 
 GAMEDIR="$(cd "$(dirname "$0")" && pwd)/ddg-recomp"
+binary=perfect_recomp
+if [ "$(basename "$0")" = "Densha de GO! Ryojohen.sh" ]; then
+  GAMEDIR="$GAMEDIR-nonbiri"
+  binary=nonbiri_recomp
+fi
 # Installs from before the rename kept everything in ports/densha: move the game data, settings
 # and saves over once (same card, so these are renames, not copies). The player's own settings
 # replace the package defaults.
 OLDDIR="$(dirname "$GAMEDIR")/densha"
-if [ -d "$OLDDIR/gamedata/cddata" ] && [ ! -d "$GAMEDIR/gamedata/cddata" ]; then
+if [ "$binary" = perfect_recomp ] && [ -d "$OLDDIR/gamedata/cddata" ] && [ ! -d "$GAMEDIR/gamedata/cddata" ]; then
   mkdir -p "$GAMEDIR/gamedata" "$GAMEDIR/conf"
   for f in "$OLDDIR"/gamedata/*; do
     [ -e "$GAMEDIR/gamedata/$(basename "$f")" ] || mv "$f" "$GAMEDIR/gamedata/"
@@ -48,14 +53,14 @@ oldgpugov=$(cat "$gpugov" 2>/dev/null)
 [ -n "$oldgpugov" ] && echo performance | $ESUDO tee "$gpugov" >/dev/null
 
 export LD_LIBRARY_PATH="$GAMEDIR/libs:$LD_LIBRARY_PATH"
-export DENGO_FINAL_DIR="$GAMEDIR/gamedata"
+
 export RECOMP_PREF_DIR="$GAMEDIR/conf"
 export RECOMP_TRACE_TICKS=1      # timing report every 10 s in log.txt
 export RECOMP_TRACE_SPIKES=40    # break down game ticks / GL jobs that take longer than 40 ms
 export SDL_GAMECONTROLLERCONFIG="${SDL_GAMECONTROLLERCONFIG:-$(cat "$GAMEDIR/conf/gamecontrollerdb.txt" 2>/dev/null)}"
 
-chmod +x "$GAMEDIR/perfect_recomp" 2>/dev/null
-"$GAMEDIR/perfect_recomp" --play
+chmod +x "$GAMEDIR/$binary" 2>/dev/null
+"$GAMEDIR/$binary" "$GAMEDIR/gamedata" --play
 code=$?
 echo "exit code $code"
 if [ "$code" -ne 0 ]; then

@@ -12,10 +12,11 @@
 # .github/workflows/release.yml.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/../game.sh"
 recomp=$(dirname "$here")
 root=$(dirname "$recomp")
 cache=$recomp/build/release-cache-macos
-out=$recomp/build/release-macos-arm64
+out=$recomp/build/release-macos-arm64$suffix
 SDL_VERSION=3.4.16
 PY_RELEASE=20250612
 PY_VERSION=3.12.11
@@ -61,32 +62,34 @@ fi
 mkdir -p "$cache/lto" && cp "$llvm/lib/libLTO.dylib" "$cache/lto/"
 
 # the program (Metal renderer)
-rm -f "$out/perfect_recomp"
+rm -f "$out/${binary}"
 make -j"$(sysctl -n hw.ncpu)" RECOMP_JIT=1 RENDERER=gpu CC="$llvm/bin/clang" CXX="$llvm/bin/clang++" \
     LLVM_PREFIX="$llvm" LLVM_SYSLIBS="$("$llvm/bin/llvm-config" --link-static --system-libs)" \
     PY_PREFIX="$cache/pbs/python" CAPSTONE_WHEEL="$(ls "$cache"/capstone/*.whl | head -1)" \
-    SDL_PREFIX="$cache/sdl3" SDL_LIBS="-L$cache/sdl3/lib -lSDL3" OBJ=build/obj-release-macos-arm64 \
-    TARGET="$out/perfect_recomp" LDEXTRA="-fuse-ld=ld -Wl,-lto_library,$cache/lto/libLTO.dylib -Wl,-rpath,@executable_path/../Frameworks"
+    SDL_PREFIX="$cache/sdl3" SDL_LIBS="-L$cache/sdl3/lib -lSDL3" OBJ=build/obj-release-macos-arm64$suffix \
+    TARGET="$out/${binary}" LDEXTRA="-fuse-ld=ld -Wl,-lto_library,$cache/lto/libLTO.dylib -Wl,-rpath,@executable_path/../Frameworks"
 
 # the app bundle
-app="$out/Densha de GO! FINAL.app"
+app="$out/Densha de GO! $title.app"
 rm -rf "$app" && mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources/LICENSES"
-"$llvm/bin/llvm-strip" -o "$app/Contents/MacOS/perfect_recomp" "$out/perfect_recomp"
+"$llvm/bin/llvm-strip" -o "$app/Contents/MacOS/${binary}" "$out/${binary}"
 cp -L "$cache/sdl3/lib/libSDL3.0.dylib" "$app/Contents/Frameworks/"
 cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleExecutable</key><string>perfect_recomp</string>
-  <key>CFBundleIdentifier</key><string>io.github.resterle.ddg-recomp</string>
-  <key>CFBundleName</key><string>Densha de GO! FINAL</string>
+  <key>CFBundleExecutable</key><string>${binary}</string>
+  <key>CFBundleIdentifier</key><string>io.github.resterle.$package</string>
+  <key>CFBundleName</key><string>Densha de GO! $title</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${DDG_VERSION:-0}</string>
   <key>LSMinimumSystemVersion</key><string>$MACOSX_DEPLOYMENT_TARGET</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 EOF
-cp "$recomp/linux/README-release.txt" "$app/Contents/Resources/README.txt"
+readme="$recomp/linux/README-release.txt"
+[ "$GAME" != nonbiri ] || readme="$here/../nonbiri/README-release.txt"
+cp "$readme" "$app/Contents/Resources/README.txt"
 lic="$app/Contents/Resources/LICENSES"
 cp "$root/LICENSE" "$lic/ddg-recomp-GPL-3.0.txt"
 cp "$cache/sdl3/LICENSE.txt" "$lic/SDL3-zlib.txt"
@@ -105,6 +108,6 @@ EOF
 # unsigned (ad hoc): Apple Silicon runs only signed code; the player confirms the first start
 codesign --force -s - "$app/Contents/Frameworks/libSDL3.0.dylib"
 codesign --force -s - "$app"
-rm -f "$recomp/build/ddg-recomp-macos-arm64.zip"
-ditto -c -k --keepParent "$app" "$recomp/build/ddg-recomp-macos-arm64.zip"
-ls -la "$recomp/build/ddg-recomp-macos-arm64.zip"
+rm -f "$recomp/build/${package}-macos-arm64.zip"
+ditto -c -k --keepParent "$app" "$recomp/build/${package}-macos-arm64.zip"
+ls -la "$recomp/build/${package}-macos-arm64.zip"

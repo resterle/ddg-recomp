@@ -7,10 +7,11 @@
 # Downloads (SDL3, python-build-standalone, capstone) are kept in recomp/build/release-cache.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/../game.sh"
 recomp=$(dirname "$here")
 root=$(dirname "$recomp")
 cache=$recomp/build/release-cache
-out=$recomp/build/release-linux-x64
+out=$recomp/build/release-linux-x64$suffix
 LLVM=23
 SDL_VERSION=3.4.16
 PY_RELEASE=20250612
@@ -47,19 +48,21 @@ fi
 
 # the program
 llvm=/usr/lib/llvm-$LLVM
-rm -f "$out/perfect_recomp"
+rm -f "$out/${binary}"
 make -j"$(nproc)" RECOMP_JIT=1 RENDERER="$RENDERER" CC=clang-$LLVM CXX=clang++-$LLVM \
     LLVM_PREFIX=$llvm LLVM_SYSLIBS="$($llvm/bin/llvm-config --link-static --system-libs)" \
     PY_PREFIX="$cache/pbs/python" CAPSTONE_WHEEL="$(ls "$cache"/capstone/*.whl | head -1)" \
-    SDL_PREFIX="$cache/sdl3" SDL_LIBS="-L$cache/sdl3/lib -lSDL3" OBJ=build/obj-release-linux-x64 \
-    TARGET="$out/perfect_recomp" LDEXTRA="-fuse-ld=lld -Wl,-rpath,\\\$\$ORIGIN/libs"
+    SDL_PREFIX="$cache/sdl3" SDL_LIBS="-L$cache/sdl3/lib -lSDL3" OBJ=build/obj-release-linux-x64$suffix \
+    TARGET="$out/${binary}" LDEXTRA="-fuse-ld=lld -Wl,-rpath,\\\$\$ORIGIN/libs"
 
 # the package
-pkg=$out/pkg/ddg-recomp
+pkg=$out/pkg/$package
 rm -rf "$out/pkg" && mkdir -p "$pkg/libs" "$pkg/LICENSES"
-llvm-strip-$LLVM -o "$pkg/perfect_recomp" "$out/perfect_recomp"
+llvm-strip-$LLVM -o "$pkg/${binary}" "$out/${binary}"
 cp -L "$cache/sdl3/lib/libSDL3.so.0" "$pkg/libs/"
-cp "$here/README-release.txt" "$pkg/README.txt"
+readme="$here/README-release.txt"
+[ "$GAME" != nonbiri ] || readme="$here/../nonbiri/README-release.txt"
+cp "$readme" "$pkg/README.txt"
 cp "$root/LICENSE" "$pkg/LICENSES/ddg-recomp-GPL-3.0.txt"
 cp "$cache/sdl3/LICENSE.txt" "$pkg/LICENSES/SDL3-zlib.txt"
 cp "$recomp/data/ddgmodernizer-LICENSE.md" "$pkg/LICENSES/DDGModernizer-MIT.md"
@@ -74,5 +77,5 @@ This program was built from https://github.com/resterle/ddg-recomp, commit $comm
 with LLVM/clang $($llvm/bin/llvm-config --version), Python $PY_VERSION (python-build-standalone $PY_RELEASE),
 capstone $CAPSTONE and SDL $SDL_VERSION.
 EOF
-tar -C "$out/pkg" -cJf "$recomp/build/ddg-recomp-linux-x64.tar.xz" ddg-recomp
-ls -la "$recomp/build/ddg-recomp-linux-x64.tar.xz"
+tar -C "$out/pkg" -cJf "$recomp/build/${package}-linux-x64.tar.xz" "$package"
+ls -la "$recomp/build/${package}-linux-x64.tar.xz"

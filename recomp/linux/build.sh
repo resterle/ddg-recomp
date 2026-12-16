@@ -7,13 +7,16 @@
 # PGO_MODE=off ignores the profile.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/../game.sh"
 recomp=$(dirname "$here")
 root=$(dirname "$recomp")
 jobs=$(sysctl -n hw.ncpu 2>/dev/null || nproc)
 mode=${PGO_MODE:-auto}
 tune='-mcpu=cortex-a35'
 ldx=''
-if [ "$mode" = gen ]; then
+if [ "$GAME" = nonbiri ]; then
+    obj=build/obj-arm64$suffix; out=build/arm64$suffix; pgo=; mode=off
+elif [ "$mode" = gen ]; then
     # RECOMP_PGO_GEN: RECOMP_EXIT_AFTER writes the profile before quitting
     obj=build/obj-arm64-pgogen; out=build/arm64-pgogen; pgo='-fprofile-generate -DRECOMP_PGO_GEN'
 elif [ "$mode" != off ] && [ -f "$here/perfect.profdata" ]; then
@@ -25,11 +28,11 @@ else
 fi
 docker image inspect ddg-recomp-arm64 >/dev/null 2>&1 || docker build --platform linux/arm64 -t ddg-recomp-arm64 "$here"
 docker run --rm --platform linux/arm64 -v "$root:/src" -w /src/recomp ddg-recomp-arm64 sh -ec "
-    rm -f $out/perfect_recomp      # always relink (make does not track LDEXTRA/PGO flags)
-    make -j$jobs RENDERER=gl OPT='-O2' TUNE='$tune' PGOFLAGS='$pgo' OBJ=$obj TARGET=$out/perfect_recomp \
+    rm -f $out/${binary}      # always relink (make does not track LDEXTRA/PGO flags)
+    make GAME=$GAME -j$jobs RENDERER=gl OPT='-O2' TUNE='$tune' PGOFLAGS='$pgo' OBJ=$obj TARGET=$out/${binary} \
         CC=clang-16 CXX=clang++-16 SDL_PREFIX=/opt/sdl3 SDL_LIBS='-L/opt/sdl3/lib -lSDL3' \
         LDEXTRA='--ld-path=/usr/bin/ld.lld-16 -pthread -ldl $ldx'
-    patchelf --set-rpath '\$ORIGIN/libs' $out/perfect_recomp
+    patchelf --set-rpath '\$ORIGIN/libs' $out/${binary}
     mkdir -p $out/libs
     cp -L /opt/sdl3/lib/libSDL3.so.0 $out/libs/
 "

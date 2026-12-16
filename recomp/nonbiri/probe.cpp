@@ -2,6 +2,7 @@
 #include "host/runtime.h"
 #include "Graphic.h"
 #include "host/keyboard.h"
+#include "host/gl_window.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include "host/launcher.h"
@@ -32,19 +33,7 @@ static constexpr uint32_t guestWidth = 0x4b2120, guestHeight = 0x4b2124;
 extern "C" void N_probe_window(void)
 {
     SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
-#ifdef RECOMP_GL
-    flags |= SDL_WINDOW_OPENGL;
-#ifdef __APPLE__
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
-#else
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
-#endif
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
-#endif
+    flags |= RendererWindowFlags();
     WR32(guestWidth, settings.scrWidth);
     WR32(guestHeight, settings.scrHeight);
     window = SDL_CreateWindow("Densha de GO! Ryojohen", settings.scrWidth, settings.scrHeight, flags);
@@ -282,6 +271,9 @@ int main(int argc, char **argv)
     if (!exe.empty() && dir.size() >= 4 && !SDL_strcasecmp(dir.c_str() + dir.size() - 4, ".exe")) {
         dir.swap(exe);
         play = !choose;
+    }
+    if (dir.empty()) {
+        if (const char *folder = getenv("DENGO_RYOJOHEN_DIR")) dir = folder;
     }
     if (dir.empty()) dir = LoadSavedGameDir(preferences);
     settings = LoadLauncherSettings(preferences, dir);
