@@ -75,7 +75,8 @@ TARGETS = {
 }
 
 # the translator: what build_game.py imports and reads
-TRANSLATOR = ['build_game.py', 'exepatch.py', 'pe.py', 'plan.py', 'x86lift.py', 'recomp_rt.h',
+TRANSLATOR = ['nonbiri/__init__.py', 'nonbiri/startup.py', 'nonbiri/indirect.txt',
+              'build_game.py', 'exepatch.py', 'pe.py', 'plan.py', 'x86lift.py', 'recomp_rt.h',
               'data/funcs.tsv', 'data/functions.tsv', 'data/reach_all.txt', 'data/ddgmodernizer-final.txt',
               'data/ddgmodernizer-LICENSE.md', 'build/discovered.txt', 'builder/builder.py']
 
@@ -151,7 +152,7 @@ def sdl_desktop():
 
 def build_target(name, t, zig):
     """Compiles the host and port objects for a target; returns the target folder for the kit."""
-    if name == 'handheld':
+    if name.startswith('handheld'):
         subprocess.run(['sh', os.path.join(RECOMP, 'linux', 'sysroot-arm64.sh')], check=True)
     else:
         sdl_desktop()
@@ -163,6 +164,7 @@ def build_target(name, t, zig):
     env = dict(os.environ, ZIG_GLOBAL_CACHE_DIR=os.path.join(CACHE, 'zig-global'))
     print('== %s: host and port objects' % name)
     subprocess.run(['make', '-C', RECOMP, '-j%d' % (os.cpu_count() or 4), 'hostobjs', 'RENDERER=' + t['renderer'],
+                    'GAME=' + t.get('game', 'perfect'),
                     'OBJ=' + obj, 'CC=' + cc, 'CXX=' + cc.replace(' cc ', ' c++ '), 'TUNE=' + t['tune'],
                     'MEMBASE=' + t['membase'], 'PGOFLAGS=' + pgo, 'SDL_PREFIX=' + sdl], check=True, env=env)
     tdir = os.path.join(OUT, 'targets', name)
@@ -182,6 +184,7 @@ def build_target(name, t, zig):
     # the game code: the Makefile's rule for build/game/*.c (OPT -O2, LTO, -g0 -w -fno-strict-aliasing)
     cfg = {
         'description': t['description'],
+        'game': t.get('game', 'perfect'),
         'zig_target': t['zig_target'],
         'game_cflags': pgo + tune + ['-O2', '-DRT_MEM_BASE=' + t['membase'], '-flto=thin', '-g0', '-w', '-fno-strict-aliasing'],
         'ldflags': pgo + tune + ['-flto=thin'],
@@ -273,6 +276,20 @@ def assemble(host, targets):
     print('   %s (%.0f MB)' % (archive, os.path.getsize(archive) / 1e6))
 
 
+def ryojohen_target(base):
+    """Reuse the toolchain and SDL, with separate host objects and package paths."""
+    def path(name):
+        return name.replace('ddg-recomp', 'ddg-recomp-nonbiri').replace('perfect', 'nonbiri').replace('FINAL', 'Ryojohen')
+
+    files = dict(base['files'])
+    files.pop('perfect.profdata', None)
+    files['README.txt'] = 'nonbiri/README-release.txt'
+    package = {'name': path(base['package']['name']),
+               'files': [[path(dst), src, mode] for dst, src, mode in base['package']['files']]}
+    return dict(base, game='nonbiri', binary='nonbiri_recomp', pgo=False,
+                files=files, package=package, next_steps=path(base['next_steps']))
+
+
 def main():
     hosts = sys.argv[1:] or ['linux-x64']
     for h in hosts:
@@ -280,6 +297,9 @@ def main():
             sys.exit('unknown host %s (%s)' % (h, ', '.join(HOSTS)))
     zig = os.path.join(get_zig('linux-x64'), 'zig')         # this machine's zig: builds the kit's objects
     targets = {n: build_target(n, t, zig) for n, t in TARGETS.items()}
+    for n, t in TARGETS.items():
+        name = n + '-nonbiri'
+        targets[name] = build_target(name, ryojohen_target(t), zig)
     for h in hosts:
         assemble(h, targets)
 

@@ -19,6 +19,8 @@ recomp/build/*
 recomp/perfect_recomp
 recomp/perfect_recomp_gl
 recomp/perfect_recomp_linux
+recomp/nonbiri_recomp
+recomp/nonbiri_recomp_gl
 
 # --- Local outputs ------------------------------------------------------------------------------
 recomp/snapshot/
