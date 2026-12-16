@@ -22,6 +22,7 @@ void sync_guest_renderer();
 uint64_t render_load_ns();
 double dma_wait_ms();
 void request_snapshot();
+void trace_render_tick(uint64_t start, uint64_t ms, uint32_t flips, uint32_t skipped);
 static LauncherSettings settings;
 static std::string preferences;
 static unsigned drawInterval = 1;
@@ -151,9 +152,11 @@ extern "C" void N_open_movie(void)
 extern "C" uint8_t g_asyncKeys[256];
 
 // The SDL loop paces each guest tick. The original flip path asks whether to draw it.
+static int skipped;
+static uint32_t flips;
 extern "C" void N_frame_due(void)
 {
-    static int skipped;
+    ++flips;
     bool draw = FrameDue(drawInterval, settings.frameskip, periodNs, lateNs, skipped, skippedFrames);
     RT_RETURN(draw, 0);
 }
@@ -234,6 +237,8 @@ extern "C" void N_game_loop(void)
         bool presented = CGraphic::PresentPending();
         if (tracePresent && presented)
             fprintf(stderr, "present tick=%llu\n", (unsigned long long)tick);
+        trace_render_tick(started, ms, flips, skipped);
+        flips = 0;
         uint64_t work = SDL_GetTicksNS() - started;
         update_distance(work);
         busy += work;

@@ -6,10 +6,10 @@ Use the PC installation containing `nonbiri.exe` and `cddata`. The translator ch
 
 Open `nonbiri_recomp`, select the game folder, adjust settings and press Start. The release builds compile the game locally on the first launch and cache the result. Personal builds already contain translated code. Keep those binaries and archives private.
 
-- Pass a folder as the first argument to preselect it. Use `--settings` or hold Shift on startup for the launcher, or `--play` for direct launch. A second path can select a separate executable.
-- Settings and saves use SDL’s `TAITO/DengoRyojohen` preferences directory. On Linux this defaults to `~/.local/share/TAITO/DengoRyojohen`. Set `RECOMP_PREF_DIR` to isolate a test profile or `DENGO_RYOJOHEN_DIR` to supply a game folder.
+- Pass a folder as the first argument to preselect it. Use `--settings` or hold Shift on startup for the launcher, or `--play` for direct launch. A second path or `DENGO_RYOJOHEN_EXE` can select a separate executable. Pass `w` or `W` for one windowed session.
+- Settings and saves use SDL’s `TAITO/DengoRyojohen` preferences directory. On Linux this defaults to `~/.local/share/TAITO/DengoRyojohen`. The memory card lives under `AppData/TAITO/nonbiri/` inside that directory. If the new card is absent, the game copies the older card from `TAITO/nonbiri/` and keeps the original. Set `RECOMP_PREF_DIR` to isolate a test profile or `DENGO_RYOJOHEN_DIR` to supply a game folder.
 - F10 or Y opens the in-game settings. Changes to draw distance and the frame cap apply immediately. Resolution changes apply on restart. F11 or Alt+Enter toggles fullscreen. F12 or R3 saves a BMP under `snapshot/` in the working directory.
-- The simulation runs at 60 Hz. In `graphics.ini`, `maxfps` caps drawing at 30, 20 or 15 (0 allows 60). `frameskip` limits consecutive skipped draws when running late. `drawdistance = auto` adjusts scenery range using measured work per tick up to `ddmax` (default 1.0). Use a number for a fixed distance, or `original` for the game's own 0.44 and 0.50 presets. The OpenGL renderer also offers an FPS counter.
+- The simulation runs at 60 Hz. In `graphics.ini`, `maxfps` caps drawing at 30, 20 or 15 (0 allows 60). `frameskip` limits consecutive skipped draws when running late. `drawdistance = auto` adjusts scenery range between `ddmin` and `ddmax` (default maximum 1.0) using measured load and the `ddload` target. Use a number for a fixed distance, or `original` for the game's own 0.44 and 0.50 presets. The OpenGL renderer offers an FPS counter and asynchronous DMA with `threaded = 1`. Set `RECOMP_ASYNC_DMA=0` to disable the DMA worker for troubleshooting.
 
 ## Build and test
 
@@ -17,20 +17,26 @@ For a personal Linux build, install Make, Clang, SDL3 development files, pkg-con
 
 ```sh
 game=/path/to/H_nonbiri
-out="$HOME/.scratch/nonbiri-startup"
-python3 recomp/nonbiri/startup.py "$game/nonbiri.exe" "$out"
-"$out/nonbiri-startup" "$game" --settings
+out="$HOME/.scratch/nonbiri"
+python3 recomp/nonbiri/build.py "$game/nonbiri.exe" "$out"
+"$out/nonbiri_recomp" "$game" --settings
 ```
 
-Add `--renderer gl` to the Python command for OpenGL ES 3 instead of SDL GPU on Vulkan. The original `nonbiri-startup EXE FOLDER` command still starts directly.
+Add `--renderer gl` to the Python command for OpenGL ES 3 instead of SDL GPU on Vulkan. This produces `nonbiri_recomp_gl`. The compatibility wrapper `startup.py` retains the original `nonbiri-startup EXE FOLDER` command.
 
 For the regular package builds, the Docker wrapper and new builder kits recognize the filename `nonbiri.exe`. For example, run `./docker-build.sh desktop "$game/nonbiri.exe"` or replace `desktop` with `handheld`. The latter produces `ddg-recomp-nonbiri-arm64.zip`. Put both the executable and the cddata folder in `ddg-recomp-nonbiri/gamedata/` on the device.
 
 To use the platform scripts directly, first run `RECOMP_GAME=nonbiri NONBIRI_EXE="$game/nonbiri.exe" python3 recomp/build_game.py`. Then run `GAME=nonbiri sh recomp/linux/build-desktop.sh` or `GAME=nonbiri sh recomp/windows/build-cross.sh`. The three desktop `build-release.sh` scripts also accept `GAME=nonbiri` and build without an executable. Their packages contain the first-run translator.
 
-Linux x86-64 has been tested with Vulkan and OpenGL, including a local LLVM first-run build on Vulkan. Windows, macOS, handheld performance and the standalone release packages still need verification. Mode and route coverage is partial. Unimplemented Win32 calls and untranslated guest routines can still stop the game.
+For a profile-guided ARM64 build, generate the game code as above, then run `GAME=nonbiri DENGO_RYOJOHEN_DIR="$game" recomp/linux/pgo.sh` with ARM64 Docker support. It trains on scripted tutorial input and writes `recomp/linux/nonbiri.profdata`. ARM64 builds and new handheld kits use the profile when present. The build scripts accept `PGO_MODE=off` to disable it.
 
-Run `python3 recomp/nonbiri/smoke.py BINARY "$game"` with an offscreen-capable driver to exercise startup, settings, snapshots and shutdown in an isolated profile. For longer headless runs use `SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy`. `RECOMP_SHOT_AFTER=2,8,20` captures frames at wall-clock seconds. `RECOMP_KEYS=15000:0d,18000:28,20000:0d` sends Enter, Down and Enter at the given simulation milliseconds. `RECOMP_EXIT_AFTER` uses simulation seconds.
+Linux x86-64 has been tested with Vulkan and OpenGL, including a local LLVM first-run build on Vulkan. Windows, macOS, handheld performance and the standalone release packages still need verification. Mode and route coverage is partial. All 178 imports resolve. Some Windows calls on paths replaced by SDL return failure if reached. Unseen indirect calls can still require new translation roots.
+
+Run `python3 recomp/nonbiri/smoke.py BINARY "$game"` with an offscreen-capable driver to exercise startup, settings, snapshots and shutdown in an isolated profile. Add `--drive` to check that the tram moves during the tutorial, or `--legacy-card FILE` to test migration on a copy of a save.
+
+For longer headless runs use `SDL_VIDEODRIVER=offscreen SDL_AUDIODRIVER=dummy`. `RECOMP_SHOT_AFTER=2,8,20` captures frames at simulation seconds. `RECOMP_KEYS=15000:0d,18000:28,20000:0d` sends Enter, Down and Enter at the given simulation milliseconds. `RECOMP_EXIT_AFTER` uses simulation seconds.
+
+Set `RECOMP_TRACE_PAD=1` for controls and speed, `RECOMP_TRACE_TICKS=1` for timing, `RECOMP_TRACE_TICKSEQ=2` for per-tick frames, limiter calls and consecutive skips, or `RECOMP_TRACE_STATS=1` for DMA and GS counters every 120 frames. `RECOMP_TRACE_DD`, `RECOMP_TRACE_PRESENT`, `RECOMP_TRACE_VIEWPORT` and `RECOMP_TRACE_TEX` enable individual traces. `RECOMP_SHOT_TRACE` logs graphics commands at capture time. `RECOMP_GPUTEX=4:0` compares texture handle 0 at four seconds on Vulkan.
 
 ## Driving
 

@@ -9,11 +9,22 @@ static CVertex g_vertex;
 static CTexture textures;
 
 static bool pendingShot;
+static uint32_t framesThisTick;
+
+void trace_render_tick(uint64_t start, uint64_t ms, uint32_t flips, uint32_t skipped)
+{
+    static const char *seq = getenv("RECOMP_TRACE_TICKSEQ");
+    if (seq) TraceTickSequence(seq, start, framesThisTick, flips, skipped);
+    framesThisTick = 0;
+    TraceGpuTexture(ms);
+}
 
 void request_snapshot() { pendingShot = true; }
 
 void init_guest_renderer(float aspectX, float aspectY)
 {
+    if (getenv("RECOMP_TRACE_VIEWPORT"))
+        fprintf(stderr, "viewport aspect %.3f x %.3f\n", aspectX, aspectY);
     DmaStart();
     CGs::Reset();
     textures.Init();
@@ -28,8 +39,13 @@ extern "C" void N_dma_chain(void)
     if (channel >= CDma::kChannels) RT_Fatal("invalid DMA channel", channel);
     uint32_t regs = 0x60aa90 + channel * 0x90;
     DmaSync();
+    if (channel == dma::VIF1) {
+        ++framesThisTick;
+        TraceFrameStats();
+    }
     bool snapshot = channel == dma::VIF1 && pendingShot;
     if (snapshot) {
+        if (getenv("RECOMP_SHOT_TRACE")) CGs::traceKicks = 2000;
         pendingShot = false;
         CGraphic::m_Config.snapshot = 1;
     }
@@ -68,12 +84,14 @@ extern "C" void N_swap_draw_env(void)
 extern "C" void N_texture_load(void)
 {
     DmaSync();
+    if (getenv("RECOMP_TRACE_TEX")) fprintf(stderr, "texture load %08x\n", ARG(0));
     RT_RETURN(textures.Load(reinterpret_cast<TXMHEADER *>(MEM + ARG(0)), ARG(1) != 0), 8);
 }
 
 extern "C" void N_texture_unload(void)
 {
     DmaSync();
+    if (getenv("RECOMP_TRACE_TEX")) fprintf(stderr, "texture unload %08x\n", ARG(0));
     if (ARG(0)) textures.Unload(reinterpret_cast<TXMHEADER *>(MEM + ARG(0)));
     RT_RETURN(0, 4);
 }

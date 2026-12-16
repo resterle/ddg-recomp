@@ -112,3 +112,50 @@ static inline uint64_t RenderLoadNs()
     return 0;
 #endif
 }
+
+#include <string>
+
+// Call after the previous chain has completed, before submitting VIF1.
+static void TraceFrameStats()
+{
+    static uint32_t frames;
+    // RECOMP_TRACE_STATS: DMA/GS counters every 120 frames
+    static const bool stats = getenv("RECOMP_TRACE_STATS") != nullptr;
+    if ((++frames % 120) == 0 && stats) {
+        fprintf(stderr, "frames %u: per 120 frames dma tags %u, direct qw %u, gs regs %u, kicks %u, images %u, unpacks %u, mscnt %u, max tex alpha %02x\n",
+                frames, CDma::stats.tags, CDma::stats.directQw, CGs::stats.regs, CGs::stats.kicks, CGs::stats.images,
+                CDma::stats.unpacks, CDma::stats.mscnt, CGs::stats.maxAlpha);
+        CDma::stats = DmaStats();
+        CGs::stats = GsStats();
+    }
+}
+
+static void TraceGpuTexture(uint64_t ms)
+{
+    static const char *spec = getenv("RECOMP_GPUTEX");
+    if (!spec || ms < atof(spec) * 1000) return;
+    const char *handle = strchr(spec, ':');
+    spec = nullptr;
+    if (!handle || !handle[1]) return;
+    DmaSync();
+    SDL_CreateDirectory("build");
+    uint32_t h = (uint32_t)strtoul(handle + 1, nullptr, 0);
+    fprintf(stderr, "gputex %u: %d texels differ (frame serial %u)\n", h,
+            CGraphic::DebugCompareManagedTexture(h, "build/gputex"), CGraphic::GetFrameSerial());
+}
+
+// One digit per tick, or frames / limiter calls / consecutive skips in verbose mode.
+static void TraceTickSequence(const char *seq, uint64_t start, uint32_t frames, uint32_t flips, uint32_t skipped)
+{
+    static std::string line;
+    static uint64_t prev;
+    uint64_t elapsed = SDL_GetTicksNS() - start;
+    if (prev && start - prev > 20000000) line += "[" + std::to_string((start - prev) / 1000000) + "]";
+    prev = start;
+    if (*seq == '2')
+        line += std::to_string(frames) + "/" + std::to_string(flips) + "/" + std::to_string(skipped) + " ";
+    else
+        line += (char)('0' + SDL_min(frames, 9u));
+    if (elapsed > 8000000) line += "+" + std::to_string(elapsed / 1000000);
+    if (line.size() >= 120) { fprintf(stderr, "ticks %s\n", line.c_str()); line.clear(); }
+}

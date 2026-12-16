@@ -217,7 +217,6 @@ NATIVE N_004115b0(void)                                                         
 // (0x676300, 0x90 bytes each): CHCR at +0, TADR at +0x30. Afterwards the original called the
 // channel's completion handler from its table (0x40d180).
 
-static uint32_t g_frames;
 static uint32_t g_framesThisTick;       // DMA frame sends during the current vsync tick
 static uint64_t g_tickBusyNs, g_tickBusyMaxNs;   // game work inside ticks (RECOMP_TRACE_TICKS)
 static uint64_t g_renderNs;                        // part of it in sceDmaSend (DMA/GS/VU1/GPU submit)
@@ -284,16 +283,7 @@ NATIVE N_004145b0(void)
     DmaSync();                                      // the previous chain first (and its counters)
     g_renderNs += SDL_GetTicksNS() - w0;
     uint32_t ch = ARG(0), tadr = ARG(1);
-    if ((ch - 0x676300u) / 0x90 == 1) g_framesThisTick++;
-    // RECOMP_TRACE_STATS: DMA/GS counters every 120 frames
-    static const bool stats = getenv("RECOMP_TRACE_STATS") != nullptr;
-    if ((ch - 0x676300u) / 0x90 == 1 && (++g_frames % 120) == 0 && stats) {
-        fprintf(stderr, "frames %u: per 120 frames dma tags %u, direct qw %u, gs regs %u, kicks %u, images %u, unpacks %u, mscnt %u, max tex alpha %02x\n",
-                g_frames, CDma::stats.tags, CDma::stats.directQw, CGs::stats.regs, CGs::stats.kicks, CGs::stats.images,
-                CDma::stats.unpacks, CDma::stats.mscnt, CGs::stats.maxAlpha);
-        CDma::stats = DmaStats();
-        CGs::stats = GsStats();
-    }
+    if ((ch - 0x676300u) / 0x90 == 1) { g_framesThisTick++; TraceFrameStats(); }
     if (tadr) {
         WR32(ch + 0x30, tadr);
         WR32(ch, RD32(ch) | 0x100);
@@ -677,15 +667,7 @@ NATIVE N_004074a0(void)
         }
         uint64_t tickStart = SDL_GetTicksNS();
         g_framesThisTick = 0;
-        // test hook: RECOMP_GPUTEX="<sec>:<handle>" compares a managed texture's GPU and CPU copies
-        if (const char *gt = CACHED_ENV("RECOMP_GPUTEX")) {
-            static bool done;
-            if (!done && TickMs() / 1000.0 >= atof(gt)) {
-                done = true;
-                uint32_t h = (uint32_t)strtoul(strchr(gt, ':') + 1, nullptr, 0);
-                fprintf(stderr, "gputex %u: %d texels differ (frame serial %u)\n", h, CGraphic::DebugCompareManagedTexture(h, "build/gputex"), CGraphic::GetFrameSerial());
-            }
-        }
+        TraceGpuTexture(TickMs());
         g_tickCount++;
         // test hook: RECOMP_SUSPEND_TASK=<entry hex>@<s>[,...] keeps the game task with that entry
         // suspended (+0x0a, honoured by the scheduler 0x41ab70) from tick time s on
@@ -735,25 +717,12 @@ NATIVE N_004074a0(void)
 #endif
             }
         }
-        // test hook: RECOMP_TRACE_TICKSEQ: one char per tick (frames sent during it; '+' = tick
-        // took over 8 ms), with the gap since the previous tick when it exceeds 20 ms
-        static const bool seq = getenv("RECOMP_TRACE_TICKSEQ") != nullptr;
+        static const char *seq = getenv("RECOMP_TRACE_TICKSEQ");
         if (seq) {
-            static std::string line;
-            static uint64_t prevTick;
-            uint64_t end = SDL_GetTicksNS();
-            if (prevTick && tickStart - prevTick > 20000000) line += "[" + std::to_string((tickStart - prevTick) / 1000000) + "]";
-            prevTick = tickStart;
             static uint32_t prevFlips;
             uint32_t flips = RD32(0x758364);
-            // frames sent / flips (limiter calls) / limiter skip counter
-            if (CACHED_ENV("RECOMP_TRACE_TICKSEQ")[0] == '2')
-                line += std::to_string(g_framesThisTick) + "/" + std::to_string(flips - prevFlips) + "/" + std::to_string(RD32(0x670ad8)) + " ";
-            else
-                line += (char)('0' + SDL_min(g_framesThisTick, 9u));
+            TraceTickSequence(seq, tickStart, g_framesThisTick, flips - prevFlips, RD32(0x670ad8));
             prevFlips = flips;
-            if (end - tickStart > 8000000) line += "+" + std::to_string((end - tickStart) / 1000000);
-            if (line.size() >= 120) { fprintf(stderr, "ticks %s\n", line.c_str()); line.clear(); }
         }
         if (RD32(0x5eb6f8)) rt_event_set(RD32(0x5eb6f0));
     }
