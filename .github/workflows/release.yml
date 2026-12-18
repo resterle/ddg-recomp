@@ -1,10 +1,10 @@
 # Builds the shareable programs (RECOMP_JIT: no game code; the program translates the player's
-# perfect.exe and compiles it on the first start) for Linux x86-64, Windows x86-64 and macOS
+# perfect.exe or nonbiri.exe and compiles it on the first start) for Linux x86-64, Windows x86-64 and macOS
 # (Apple Silicon), and publishes them as a GitHub release for a version tag (v*). Started by hand
 # (Actions tab), it only builds: the packages are the run's artifacts.
 #
 # Only these programs may be published: the other builds (docker-build.sh, the builder kit, the
-# handheld package) contain code translated from perfect.exe.
+# handheld package) contain code translated from the user's executable.
 name: release
 
 on:
@@ -28,11 +28,15 @@ jobs:
           path: recomp/build/release-cache
           key: release-linux-x64-${{ hashFiles('recomp/linux/build-release.sh') }}
       - name: Build
-        run: sh recomp/linux/build-release.sh
+        run: |
+          sh recomp/linux/build-release.sh
+          GAME=nonbiri sh recomp/linux/build-release.sh
       - uses: actions/upload-artifact@v4
         with:
           name: ddg-recomp-linux-x64
-          path: recomp/build/ddg-recomp-linux-x64.tar.xz
+          path: |
+            recomp/build/ddg-recomp-linux-x64.tar.xz
+            recomp/build/ddg-recomp-nonbiri-linux-x64.tar.xz
           if-no-files-found: error
 
   macos-arm64:
@@ -47,13 +51,17 @@ jobs:
           path: recomp/build/release-cache-macos
           key: release-macos-arm64-${{ hashFiles('recomp/macos/build-release.sh') }}
       - name: Build
-        run: sh recomp/macos/build-release.sh
+        run: |
+          sh recomp/macos/build-release.sh
+          GAME=nonbiri sh recomp/macos/build-release.sh
         env:
           DDG_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '0' }}
       - uses: actions/upload-artifact@v4
         with:
           name: ddg-recomp-macos-arm64
-          path: recomp/build/ddg-recomp-macos-arm64.zip
+          path: |
+            recomp/build/ddg-recomp-macos-arm64.zip
+            recomp/build/ddg-recomp-nonbiri-macos-arm64.zip
           if-no-files-found: error
 
   windows-x64:
@@ -69,13 +77,17 @@ jobs:
         with:                             # (ubuntu-22.04's python3 is 3.10)
           python-version: '3.12'
       - name: Build
-        run: sh recomp/windows/build-release.sh
+        run: |
+          sh recomp/windows/build-release.sh
+          GAME=nonbiri sh recomp/windows/build-release.sh
         env:
           XWIN_ACCEPT_LICENSE: '1'        # Microsoft's licence for the C runtime and Windows SDK
       - uses: actions/upload-artifact@v4
         with:
           name: ddg-recomp-windows-x64
-          path: recomp/build/ddg-recomp-windows-x64.zip
+          path: |
+            recomp/build/ddg-recomp-windows-x64.zip
+            recomp/build/ddg-recomp-nonbiri-windows-x64.zip
           if-no-files-found: error
 
   release:
@@ -92,9 +104,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "ddg-recomp $GITHUB_REF_NAME" --notes "$(cat <<'EOF'
-          Densha de GO! FINAL (PC), recompiled. These programs contain no part of the game: they need
-          your own copy (the cddata folder and an unprotected perfect.exe). On the first start the
-          program translates perfect.exe and compiles it for your computer (one to two minutes).
+          Densha de GO! FINAL and Ryojohen (PC). Select the package for your game and system.
+          On first start, select your installation folder with cddata. The program translates
+          and compiles your own executable on this computer.
+
+          For Ryojohen, use the ddg-recomp-nonbiri package for your system with nonbiri.exe.
+          Run nonbiri_recomp on Linux, nonbiri_recomp.exe on Windows or the Ryojohen app on macOS.
+
+          For FINAL, use the following packages with an unprotected perfect.exe.
 
           - Windows 10 or newer (64-bit): unpack ddg-recomp-windows-x64.zip, run ddg-recomp\perfect_recomp.exe;
             it is not signed, so Windows may ask: More info > Run anyway.

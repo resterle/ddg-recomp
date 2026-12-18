@@ -41,7 +41,7 @@ def run(cmd, env):
 
 def translate(exe, game, env):
     print('== translating %s' % exe)
-    e = dict(env, PERFECT_EXE=exe, RECOMP_GAME_DIR=game)
+    e = dict(env, PERFECT_EXE=exe, NONBIRI_EXE=exe, RECOMP_GAME_DIR=game, RECOMP_SPLIT='1')
     e['PYTHONPATH'] = os.path.join(RECOMP, 'pylib')
     r = subprocess.run([sys.executable, os.path.join(RECOMP, 'build_game.py')], env=e)
     if r.returncode:
@@ -122,10 +122,10 @@ def main():
     sys.stdout.reconfigure(line_buffering=True)     # in order with the translator's messages
     targets = sorted(d for d in os.listdir(os.path.join(KIT, 'targets'))
                      if os.path.isfile(os.path.join(KIT, 'targets', d, 'target.json')))
-    ap = argparse.ArgumentParser(prog='ddg-builder', description='Builds Densha de GO! FINAL (recompiled) from your perfect.exe.')
+    ap = argparse.ArgumentParser(prog='ddg-builder', description='Builds Densha de GO! FINAL or Ryojohen from your PC executable.')
     default = 'handheld' if 'handheld' in targets else targets[0]
     ap.add_argument('target', nargs='?', help='what to build: %s (default: %s)' % (', '.join(targets), default))
-    ap.add_argument('exe', nargs='?', help='your unprotected perfect.exe')
+    ap.add_argument('exe', nargs='?', help='your unprotected perfect.exe or nonbiri.exe')
     ap.add_argument('--out', help='folder for the package (default: next to the builder)')
     ap.add_argument('--jobs', type=int, default=os.cpu_count() or 2, help='files compiled at a time')
     ap.add_argument('--keep', action='store_true', help='keep the work folder (translated code, objects)')
@@ -137,10 +137,12 @@ def main():
     a.target = a.target or default
     exe = a.exe
     if not exe:                                     # started without arguments (double-click)
-        exe = input('Path of your perfect.exe (you can drag the file into this window): ').strip().strip('"\'')
+        exe = input('Path of your perfect.exe or nonbiri.exe (you can drag the file into this window): ').strip().strip('"\'')
     if not exe or not os.path.isfile(exe):
-        fail('perfect.exe not found: %s' % exe)
+        fail('Executable not found: %s' % exe)
     exe = os.path.abspath(exe)
+    if os.path.basename(exe).lower() == 'nonbiri.exe' and a.target + '-nonbiri' in targets:
+        a.target += '-nonbiri'
     tdir = os.path.join(KIT, 'targets', a.target)
     t = json.load(open(os.path.join(tdir, 'target.json')))
     outdir = os.path.abspath(a.out or KIT)
@@ -149,7 +151,7 @@ def main():
         shutil.rmtree(work)
     game, objdir = os.path.join(work, 'game'), os.path.join(work, 'obj')
     os.makedirs(game)
-    env = dict(os.environ)
+    env = dict(os.environ, RECOMP_GAME=t.get('game', 'perfect'))
     # zig's cache (the target's C library, built on the first run) stays in the builder folder
     env['ZIG_GLOBAL_CACHE_DIR'] = os.path.join(KIT, 'cache', 'zig')
     env['ZIG_LOCAL_CACHE_DIR'] = os.path.join(work, 'zig-cache')
@@ -167,7 +169,7 @@ def main():
             shutil.rmtree(work, ignore_errors=True)
     print('\ndone in %.0f s: %s' % (time.time() - t0, path))
     print(t['next_steps'])
-    print('This package contains code translated from your perfect.exe: do not share it.')
+    print('This package contains code translated from your executable: do not share it.')
 
 
 if __name__ == '__main__':

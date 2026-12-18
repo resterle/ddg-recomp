@@ -7,16 +7,19 @@
 # Run: build/linux-x64/perfect_recomp [<folder with perfect.exe and cddata>] [--play]
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/../game.sh"
 recomp=$(dirname "$here")
 cd "$recomp"
-out=build/linux-x64
+out=build/linux-x64$suffix
 renderer=${RENDERER:-gpu}
-rm -f $out/perfect_recomp
-make -j"$(nproc)" RENDERER="$renderer" OBJ=${OBJDIR:-build/obj-linux-x64-$renderer} TARGET=$out/perfect_recomp \
+rm -f $out/${binary}
+make -j"$(nproc)" RENDERER="$renderer" OBJ=${OBJDIR:-build/obj-linux-x64$suffix-$renderer} TARGET=$out/${binary} \
     LDEXTRA="${LDFLAGS:-} -Wl,-rpath,\\\$\$ORIGIN/libs"
 mkdir -p $out/libs
 sdl=$(pkg-config --variable=libdir sdl3)/libSDL3.so.0
 cp -L "$sdl" $out/libs/
-cp "$here/README-desktop.txt" $out/README.txt
-tar -C build -czf build/ddg-recomp-linux-x64.tar.gz --transform 's,^linux-x64,ddg-recomp,' linux-x64
-echo "built $out (renderer $renderer), package build/ddg-recomp-linux-x64.tar.gz"
+readme="$here/README-desktop.txt"
+[ "$GAME" != nonbiri ] || readme="$here/../nonbiri/README-release.txt"
+cp "$readme" $out/README.txt
+tar -C build -czf build/${package}-linux-x64.tar.gz --transform "s,^linux-x64$suffix,$package," linux-x64$suffix
+echo "built $out (renderer $renderer), package build/${package}-linux-x64.tar.gz"

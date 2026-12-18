@@ -43,6 +43,12 @@ endif
 GFX        := $(if $(filter gl,$(RENDERER)),GraphicGL,Graphic)
 GFXDEFS    := $(if $(filter gl,$(RENDERER)),-DRECOMP_GL,)
 # objects per renderer/target (native.o differs); OBJ=build/obj-<name> for cross builds
+GAME       ?= perfect
+ifeq ($(GAME),nonbiri)
+OBJ        ?= build/obj-nonbiri-$(RENDERER)$(if $(filter 1,$(RECOMP_JIT)),-jit,)
+TARGET     ?= nonbiri_recomp$(if $(filter gl,$(RENDERER)),_gl,)$(EXE)
+NONBIRI_SRC ?= build/nonbiri/startup.c
+endif
 OBJ        ?= build/obj$(if $(filter gl,$(RENDERER)),-gl,)
 TARGET     ?= perfect_recomp$(if $(filter gl,$(RENDERER)),_gl,)$(EXE)
 # ThinLTO for the translated code (cross-file inlining of small functions); LTO=0 to disable
@@ -56,6 +62,11 @@ TUNE       ?=
 GAME_SRC := $(wildcard build/game/*.c)
 GAME_OBJ := $(patsubst build/game/%.c,$(OBJ)/game/%.o,$(GAME_SRC))
 HOST_OBJ := $(OBJ)/host/runtime.o $(OBJ)/host/win32.o $(OBJ)/host/native.o $(OBJ)/host/launcher.o $(OBJ)/host/overlay.o $(OBJ)/host/d3dx.o $(OBJ)/host/dsound.o $(OBJ)/host/tasks.o
+ifeq ($(GAME),nonbiri)
+GAME_OBJ := $(OBJ)/game/startup.o
+HOST_OBJ := $(OBJ)/host/runtime.o $(OBJ)/host/win32.o $(OBJ)/nonbiri/native.o $(OBJ)/nonbiri/render.o $(OBJ)/nonbiri/windows.o $(OBJ)/host/launcher.o $(OBJ)/host/overlay.o $(OBJ)/host/dsound.o
+DEFS += -DRECOMP_NONBIRI
+endif
 PORT_SRC := $(GFX) Texture TexturePack Gs Dma Vertex
 ifeq ($(WIN),1)
 HOST_OBJ += $(OBJ)/host/os_win.o
@@ -123,6 +134,16 @@ NM         ?= llvm-nm
 $(OBJ)/jit-exports.def: $(HOST_OBJ) $(PORT_OBJ)
 	(echo EXPORTS; $(NM) -g --defined-only $(filter %.o,$^) | awk '$$3 ~ /^(N_|RT_|rt_)/ || $$3 == "R" {print $$3}' | sort -u) > $@
 
+ifeq ($(GAME),nonbiri)
+$(OBJ)/game/startup.o: $(NONBIRI_SRC) recomp_rt.h
+	@mkdir -p $(dir $@)
+	$(CC) $(PGOFLAGS) $(TUNE) $(OPT) $(DEFS) $(LTOFLAGS) -g0 -w -fno-strict-aliasing -MMD -MP -I. -c "$<" -o $@
+
+$(OBJ)/nonbiri/%.o: nonbiri/%.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(PGOFLAGS) $(TUNE) -std=c++17 -O2 $(DEFS) $(GFXDEFS) -Wall -MMD -MP -I. -I../port/src/unb $(SDL_CFLAGS) -c $< -o $@
+endif
+
 $(OBJ)/game/%.o: build/game/%.c recomp_rt.h
 	@mkdir -p $(dir $@)
 	$(CC) $(PGOFLAGS) $(TUNE) $(OPT) $(DEFS) $(LTOFLAGS) -g0 -w -fno-strict-aliasing -MMD -MP -I. -Ibuild/game -c $< -o $@
@@ -169,8 +190,8 @@ $(OBJ)/host/rt_header.o: $(OBJ)/host/rt_header.c
 
 # the translator runtime (stdlib subset, translator, capstone) and Python's module table; one run
 # writes all three (the others hang off runtime.bin: make 3.81 has no grouped targets)
-$(OBJ)/py/runtime.bin: host/mkpyruntime.py $(wildcard *.py data/*) build/discovered.txt
-	$(PY_RUN) host/mkpyruntime.py $(PY_PREFIX) $(CAPSTONE_WHEEL) $(OBJ)/py
+$(OBJ)/py/runtime.bin: host/mkpyruntime.py $(wildcard *.py nonbiri/*.py nonbiri/indirect.txt data/*) build/discovered.txt
+	RECOMP_GAME=$(GAME) $(PY_RUN) host/mkpyruntime.py $(PY_PREFIX) $(CAPSTONE_WHEEL) $(OBJ)/py
 
 $(OBJ)/py/pyconfig.c $(OBJ)/py/link.txt: $(OBJ)/py/runtime.bin
 	@:
@@ -192,6 +213,12 @@ $(OBJ)/port/%.o: ../port/src/unb/%.cpp
 # host and port objects only (builder/make-kit.sh: linked with the game code on the user's machine)
 hostobjs: $(HOST_OBJ) $(PORT_OBJ)
 
+# A new training run invalidates previously optimized objects.
+PROFILE_INPUT := $(patsubst -fprofile-use=%,%,$(filter -fprofile-use=%,$(PGOFLAGS)))
+ifneq ($(PROFILE_INPUT),)
+$(GAME_OBJ) $(HOST_OBJ) $(PORT_OBJ): $(PROFILE_INPUT)
+endif
+
 clean:
-	rm -rf build/obj build/obj-* perfect_recomp perfect_recomp_gl
+	rm -rf build/obj build/obj-* perfect_recomp perfect_recomp_gl nonbiri_recomp nonbiri_recomp_gl
 .PHONY: clean hostobjs

@@ -30,7 +30,7 @@ class CVertex : public IVu1Handler {
 public:
     // Clock (ms) for the RECOMP_SKIP_* debugging hooks; the host can replace it.
     static uint64_t (*s_pDebugClock)();
-    bool Init();
+    bool Init(bool fixedFunctionLighting = false, float aspectX = 1.0f, float aspectY = 0.5f);
     void Term();
     bool Reset() { return true; }       // vertex buffers survive with SDL GPU
 
@@ -72,6 +72,8 @@ private:
 
     std::vector<Model> m_Models;
     std::map<const uint8_t *, const uint8_t *> m_Blocks;     // registered packet blocks: start -> end
+    float m_aspectX = 1.0f, m_aspectY = 1.0f;
+    bool m_fixedFunctionLighting = false;
     MeshConstants m_Const = {};
     float m_WorldToScreen[4][4] = {};
     const uint8_t *m_pCamera = nullptr;     // DAT_00673068 + 0x10

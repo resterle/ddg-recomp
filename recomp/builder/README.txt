@@ -1,10 +1,17 @@
-ddg-recomp builder - Densha de GO! FINAL (PC), recompiled for Linux handhelds and desktops
+ddg-recomp builder - Densha de GO! FINAL and Ryojohen (PC), recompiled for Linux handhelds and desktops
 
-This folder builds the game from your own perfect.exe. It contains no part of the game: the
+This folder builds the game from your own perfect.exe or nonbiri.exe. It contains no part of the game: the
 exe's code is translated and compiled here, on your computer, which takes a few minutes. Nothing
 else needs to be installed (no Docker, Python or compiler).
 
-You need
+For Ryojohen
+  Use nonbiri.exe in place of perfect.exe in the commands below. The builder
+  selects Ryojohen by filename. For a renamed executable use desktop-nonbiri
+  or handheld-nonbiri as the target. Packages use the ddg-recomp-nonbiri
+  folder and nonbiri_recomp program. Copy your nonbiri.exe and cddata into
+  gamedata on a handheld, or select the installation on desktop.
+
+For FINAL
   The PC version of Densha de GO! FINAL: the cddata folder and an unprotected perfect.exe. The
   perfect.exe on the CD is protected by SafeDisc and cannot be used; a copy patched by
   DDGModernizer works.

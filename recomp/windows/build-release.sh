@@ -11,10 +11,11 @@
 # Test under wine: wine build/release-win-x64/ddg-recomp/perfect_recomp.exe
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/../game.sh"
 recomp=$(dirname "$here")
 root=$(dirname "$recomp")
 cache=$recomp/build/release-cache-win
-out=$recomp/build/release-win-x64
+out=$recomp/build/release-win-x64$suffix
 LLVM_MINGW_RELEASE=20261006
 XWIN_VERSION=0.10.0
 SDL_VERSION=3.4.16
@@ -98,23 +99,25 @@ fi
 # the program (SDL GPU on Vulkan), with its manifest as a resource (lld-link would need mt.exe to
 # merge it into its own) and 16 MB of stack for the main thread (1 MB by default), on which the
 # translator and clang run when the settings window is skipped (host/jit.cpp kStack)
-rm -f "$out/perfect_recomp.exe"
+rm -f "$out/${binary}.exe"
 mkdir -p "$out"
-printf '1 24 "%s"\n' "$here/perfect_recomp.manifest" > "$out/perfect_recomp.rc"
-"$bin/llvm-rc" -no-preprocess -fo "$out/perfect_recomp.res" "$out/perfect_recomp.rc"
+printf '1 24 "%s"\n' "$here/perfect_recomp.manifest" > "$out/${binary}.rc"
+"$bin/llvm-rc" -no-preprocess -fo "$out/${binary}.res" "$out/${binary}.rc"
 make -j"$(nproc)" RECOMP_JIT=1 RENDERER=gpu CC="$bin/clang $target" CXX="$bin/clang++ $target" NM="$bin/llvm-nm" \
     LLVM_PREFIX="$llvm" LLVM_SYSLIBS="$zlibs/zlib.lib $zlibs/zstd.lib -lpsapi -lshell32 -lole32 -luuid -ladvapi32 -lws2_32 -lntdll -lversion" \
     PY_PREFIX="$cache/pbs/python" PY_RUN=python3 CAPSTONE_WHEEL="$(ls "$cache"/capstone/*.whl | head -1)" \
-    SDL_PREFIX="$sdl" SDL_CFLAGS="-I$sdl/include" SDL_LIBS="$sdl/lib/x64/SDL3.lib" OBJ=build/obj-release-win-x64 \
-    TARGET="$out/perfect_recomp.exe" LTO=0 \
-    LDEXTRA="-fuse-ld=lld -L$xwin/crt/lib/x86_64 -L$xwin/sdk/lib/um/x86_64 -L$xwin/sdk/lib/ucrt/x86_64 -L$py/libs $out/perfect_recomp.res -Wl,/manifest:no -Wl,/stack:16777216"
+    SDL_PREFIX="$sdl" SDL_CFLAGS="-I$sdl/include" SDL_LIBS="$sdl/lib/x64/SDL3.lib" OBJ=build/obj-release-win-x64$suffix \
+    TARGET="$out/${binary}.exe" LTO=0 \
+    LDEXTRA="-fuse-ld=lld -L$xwin/crt/lib/x86_64 -L$xwin/sdk/lib/um/x86_64 -L$xwin/sdk/lib/ucrt/x86_64 -L$py/libs $out/${binary}.res -Wl,/manifest:no -Wl,/stack:16777216"
 
 # the package
-pkg=$out/ddg-recomp
+pkg=$out/$package
 rm -rf "$pkg" && mkdir -p "$pkg/LICENSES"
-"$bin/llvm-strip" -o "$pkg/perfect_recomp.exe" "$out/perfect_recomp.exe" 2>/dev/null || cp "$out/perfect_recomp.exe" "$pkg/"
+"$bin/llvm-strip" -o "$pkg/${binary}.exe" "$out/${binary}.exe" 2>/dev/null || cp "$out/${binary}.exe" "$pkg/"
 cp "$sdl/lib/x64/SDL3.dll" "$py/python312.dll" "$py/vcruntime140.dll" "$py/vcruntime140_1.dll" "$pkg/"
-sed 's/$/\r/' "$recomp/windows/README-release.txt" > "$pkg/README.txt"
+readme="$recomp/windows/README-release.txt"
+[ "$GAME" != nonbiri ] || readme="$here/../nonbiri/README-release.txt"
+sed 's/$/\r/' "$readme" > "$pkg/README.txt"
 lic=$pkg/LICENSES
 cp "$root/LICENSE" "$lic/ddg-recomp-GPL-3.0.txt"
 cp "$sdl/LICENSE.txt" "$lic/SDL3-zlib.txt"
@@ -130,6 +133,6 @@ This program was built from https://github.com/resterle/ddg-recomp, commit $comm
 with LLVM/clang $LLVM_VERSION, Python $PY_VERSION (python-build-standalone $PY_RELEASE),
 capstone $CAPSTONE and SDL $SDL_VERSION; the Microsoft C runtime is linked in.
 EOF
-rm -f "$recomp/build/ddg-recomp-windows-x64.zip"
-(cd "$out" && python3 -m zipfile -c "$recomp/build/ddg-recomp-windows-x64.zip" ddg-recomp)
-ls -la "$recomp/build/ddg-recomp-windows-x64.zip"
+rm -f "$recomp/build/${package}-windows-x64.zip"
+(cd "$out" && python3 -m zipfile -c "$recomp/build/${package}-windows-x64.zip" "$package")
+ls -la "$recomp/build/${package}-windows-x64.zip"

@@ -943,11 +943,11 @@ static CGraphicTexture *MakeRenderTarget(uint32_t w, uint32_t h)
 // ---------------------------------------------------------------------------------------------
 // Setup / teardown
 
-bool CGraphic::LoadConfig(int argc, char **argv)
+bool CGraphic::LoadConfig(int argc, char **argv, const char *prefDir)
 {
     // The original read HKCU\Software\TAITO\<game>; this reads the same keys from graphics.ini.
     // RECOMP_PREF_DIR replaces the settings folder (benchmarks and tests use their own)
-    const char *override = getenv("RECOMP_PREF_DIR");
+    const char *override = prefDir ? prefDir : getenv("RECOMP_PREF_DIR");
     char *pref = override ? SDL_strdup((std::string(override) + "/").c_str()) : SDL_GetPrefPath("TAITO", "DengoFinal");
     if (pref) {
         g_prefDir = pref;
@@ -1089,11 +1089,12 @@ bool CGraphic::Init(SDL_Window *window)
     auto sx = [w](int v) { return (int)((uint32_t)v * w / 640); };
     auto sy = [h](int v) { return (int)((uint32_t)v * h / 480); };
     g->viewport[0] = {0, 0, (int)w, (int)h};
-    g->viewport[1] = {sx(20), sy(30), sx(600), sy(420)};
-    g->border[0] = {0, 0, (int)w, sy(30)};
-    g->border[1] = {0, sy(450), (int)w, (int)h - sy(450)};
-    g->border[2] = {0, sy(30), sx(20), sy(420)};
-    g->border[3] = {sx(620), sy(30), (int)w - sx(620), sy(420)};
+    int x = m_Config.cropX, y = m_Config.cropY;
+    g->viewport[1] = {sx(x), sy(y), sx(640 - 2*x), sy(480 - 2*y)};
+    g->border[0] = {0, 0, (int)w, sy(y)};
+    g->border[1] = {0, sy(480 - y), (int)w, (int)h - sy(480 - y)};
+    g->border[2] = {0, sy(y), sx(x), sy(480 - 2*y)};
+    g->border[3] = {sx(640 - x), sy(y), (int)w - sx(640 - x), sy(480 - 2*y)};
     return true;
 }
 
@@ -1292,7 +1293,7 @@ static bool PresentTexture(SDL_GPUTexture *pScene, uint32_t w, uint32_t h)
         // scrwidth the 2D is stretched and the 3D aspect setting widens the view).
         float u0 = 0, v0 = 0, us = 1, vs = 1, aspect = (float)w / (float)h;
         if (CGraphic::m_Config.crop) {
-            u0 = 20.0f / 640.0f; v0 = 30.0f / 480.0f; us = 600.0f / 640.0f; vs = 420.0f / 480.0f;
+            u0 = CGraphic::m_Config.cropX / 640.0f; v0 = CGraphic::m_Config.cropY / 480.0f; us = 1 - 2*u0; vs = 1 - 2*v0;
         }
         float vw = SDL_min((float)sw, (float)sh * aspect), vh = vw / aspect;
         SDL_GPUColorTargetInfo color = {};
@@ -1326,6 +1327,7 @@ static bool PresentTexture(SDL_GPUTexture *pScene, uint32_t w, uint32_t h)
         SDL_EndGPURenderPass(pass);
     }
     if (!SDL_SubmitGPUCommandBuffer(cmd)) return FAIL("SDL_SubmitGPUCommandBuffer");
+    if (swap) ++g_stats.presentedFrames;
     return true;
 }
 

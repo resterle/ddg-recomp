@@ -707,6 +707,8 @@ class Lifter:
             out.append('cf = 1;')
         elif m == 'nop':
             pass
+        elif m.startswith('cmov'):
+            out.append('if (%s) { %s }' % (COND[m[4:]], self.wr(ins, ops[0], self.rd(ins, ops[1]))))
         elif m.startswith('set'):
             out.append(self.wr(ins, ops[0], COND[m[3:]]))
         elif m.startswith('j') and m != 'jmp':
@@ -984,11 +986,11 @@ class Lifter:
         elif m == 'fxam':
             out.append('{ double v_ = ST(0); uint32_t c_ = signbit(v_) ? 0x200 : 0; '
                        'c_ |= isnan(v_) ? 0x100 : isinf(v_) ? 0x500 : v_ == 0 ? 0x4000 : 0x400; R.sw = (R.sw & ~0x4700u) | c_; }')
-        elif m in ('fcomi', 'fcomip', 'fucomi', 'fucomip'):
+        elif m in ('fcomi', 'fcomip', 'fcompi', 'fucomi', 'fucomip', 'fucompi'):
             i = self.st_index(ins, ops[-1]) if ops else 1
             out.append('{ double a_ = ST(0), b_ = ST(%d); if (a_ != a_ || b_ != b_) { zf = pf = cf = 1; } '
                        'else { zf = a_ == b_; cf = a_ < b_; pf = 0; } of = sf = 0; }' % i)
-            if m.endswith('p'):
+            if m.endswith(('p', 'pi')):
                 out.append('FPOP();')
         else:
             raise LiftError('unsupported fpu %s %s at %x' % (m, ins.op_str, a))

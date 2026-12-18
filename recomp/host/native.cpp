@@ -6,6 +6,8 @@
 
 #include "runtime.h"
 #include "launcher.h"
+#include "keyboard.h"
+#include "gl_window.h"
 #include "overlay.h"
 #include "../../port/src/unb/Dma.h"
 #include "../../port/src/unb/Graphic.h"
@@ -41,10 +43,7 @@
 extern "C" {
 void rt_event_set(uint32_t h);
 int rt_init(const char *exe, const char *gameDir);
-extern "C" int rt_jit_cached(const char *exe);       // host/jit.cpp
-extern "C" void rt_jit_start(const char *exe);
-extern "C" int rt_jit_poll(const char *exe, char *text, size_t size);
-extern "C" int rt_jit_ensure(const char *exe);
+
 extern uint8_t g_asyncKeys[256];
 }
 
@@ -64,82 +63,7 @@ static uint64_t TickMs() { return g_tickCount * 1000 / 60; }
 #define NATIVE extern "C" void
 
 // ---------------------------------------------------------------------------------------------
-// Asynchronous frame chains (GL renderer with its render thread). The frame driver task sends the
-// frame built during the previous tick (sceDmaSend from the flip, 0x419270) and the other tasks
-// then build the next one into the other half of the game's double-buffered packet memory (PS2
-// heritage: DMA ran beside the CPU there). Walking the chain (VIF, VU1 packets, GS, recording
-// the draws) took about as long as the game logic on the R36H, one after the other on the game
-// thread; the DMA thread now walks it while the game computes the next tick. The game reuses the
-// chain's memory right after the send (black frames when it was walked in place), so the send
-// copies the chain first (CDma::Flatten). Data that ref tags point to inside registered model
-// packets (most of the chain's bytes) is read in place, as those change only with model
-// (un)registration; RECOMP_DMA_COPYREFS=1 copies them too. Everything from game
-// code that reaches the packet path's state (CGs, CVertex, CTexture, CGraphic) waits for the
-// chain first (DmaSync), so it happens in the original order: the next send, the GS draw
-// environment swap, texture and model (un)loading, viewport and gamma. RECOMP_ASYNC_DMA=0 turns
-// it off.
-#ifdef RECOMP_GL
-static bool g_asyncDma;
-static std::mutex g_dmaLock;
-static std::condition_variable g_dmaCv;
-static bool g_dmaPending;                           // a chain is queued or being walked
-static struct { uint32_t chcr; bool shot; } g_dmaJob;
-static std::vector<CDma::Segment> g_dmaSegs;       // the chain at the send (CDma::Flatten)
-static std::vector<uint8_t> g_dmaCopy;
-static uint64_t g_dmaWaitNs, g_dmaCopyNs;          // game thread: waiting for the DMA thread, copying chains (RECOMP_TRACE_TICKS)
-static std::atomic<uint64_t> g_dmaChainNs;         // DMA thread: time of the last chain (DrawLoadTick)
-
-static void DmaMain()
-{
-    for (;;) {
-        std::unique_lock<std::mutex> lk(g_dmaLock);
-        g_dmaCv.wait(lk, [] { return g_dmaPending; });
-        auto job = g_dmaJob;
-        lk.unlock();
-        uint64_t t0 = SDL_GetTicksNS();
-        CDma::SendSegments(g_dmaSegs, g_dmaCopy, job.chcr, job.shot);
-        g_dmaChainNs = SDL_GetTicksNS() - t0;
-        lk.lock();
-        g_dmaPending = false;
-        g_dmaCv.notify_all();
-    }
-}
-
-static void DmaSync()
-{
-    if (!g_asyncDma) return;
-    uint64_t t0 = SDL_GetTicksNS();
-    std::unique_lock<std::mutex> lk(g_dmaLock);
-    g_dmaCv.wait(lk, [] { return !g_dmaPending; });
-    g_dmaWaitNs += SDL_GetTicksNS() - t0;
-}
-
-static double DmaWaitMs()                           // per tick of the last 600, then reset
-{
-    double ms = g_dmaWaitNs / 600 / 1e6;
-    if (g_asyncDma) fprintf(stderr, "dma thread: game thread waited %.2f ms/tick, copied chains %.2f ms/tick\n", ms, g_dmaCopyNs / 600 / 1e6);
-    g_dmaWaitNs = g_dmaCopyNs = 0;
-    return ms;
-}
-
-static void DmaStart()
-{
-    const char *e = getenv("RECOMP_ASYNC_DMA");
-    g_asyncDma = CGraphic::Threaded() && !(e && atoi(e) == 0);
-    if (g_asyncDma) std::thread([] {
-#if defined(__linux__)
-        pthread_setname_np(pthread_self(), "dma");
-#elif defined(__APPLE__)
-        pthread_setname_np("dma");
-#endif
-        DmaMain();
-    }).detach();
-}
-#else
-static void DmaSync() {}
-static void DmaStart() {}
-static double DmaWaitMs() { return 0; }
-#endif
+#include "frame_dma.h"
 
 // ---------------------------------------------------------------------------------------------
 // Graphics (CGraphic, Graphic.cpp)
@@ -293,7 +217,6 @@ NATIVE N_004115b0(void)                                                         
 // (0x676300, 0x90 bytes each): CHCR at +0, TADR at +0x30. Afterwards the original called the
 // channel's completion handler from its table (0x40d180).
 
-static uint32_t g_frames;
 static uint32_t g_framesThisTick;       // DMA frame sends during the current vsync tick
 static uint64_t g_tickBusyNs, g_tickBusyMaxNs;   // game work inside ticks (RECOMP_TRACE_TICKS)
 static uint64_t g_renderNs;                        // part of it in sceDmaSend (DMA/GS/VU1/GPU submit)
@@ -360,16 +283,7 @@ NATIVE N_004145b0(void)
     DmaSync();                                      // the previous chain first (and its counters)
     g_renderNs += SDL_GetTicksNS() - w0;
     uint32_t ch = ARG(0), tadr = ARG(1);
-    if ((ch - 0x676300u) / 0x90 == 1) g_framesThisTick++;
-    // RECOMP_TRACE_STATS: DMA/GS counters every 120 frames
-    static const bool stats = getenv("RECOMP_TRACE_STATS") != nullptr;
-    if ((ch - 0x676300u) / 0x90 == 1 && (++g_frames % 120) == 0 && stats) {
-        fprintf(stderr, "frames %u: per 120 frames dma tags %u, direct qw %u, gs regs %u, kicks %u, images %u, unpacks %u, mscnt %u, max tex alpha %02x\n",
-                g_frames, CDma::stats.tags, CDma::stats.directQw, CGs::stats.regs, CGs::stats.kicks, CGs::stats.images,
-                CDma::stats.unpacks, CDma::stats.mscnt, CGs::stats.maxAlpha);
-        CDma::stats = DmaStats();
-        CGs::stats = GsStats();
-    }
+    if ((ch - 0x676300u) / 0x90 == 1) { g_framesThisTick++; TraceFrameStats(); }
     if (tadr) {
         WR32(ch + 0x30, tadr);
         WR32(ch, RD32(ch) | 0x100);
@@ -379,21 +293,7 @@ NATIVE N_004145b0(void)
     if (idx == 1 && g_shotPending && CACHED_ENV("RECOMP_SHOT_TRACE")) CGs::traceKicks = 2000;
     if (idx == 1) g_shotPending = false;
     uint64_t r0 = SDL_GetTicksNS(), i0 = rt_thread_instructions();
-#ifdef RECOMP_GL
-    if (idx == 1 && g_asyncDma) {
-        std::lock_guard<std::mutex> lk(g_dmaLock);
-        uint64_t c0 = SDL_GetTicksNS();
-        static const bool copyRefs = getenv("RECOMP_DMA_COPYREFS") && atoi(getenv("RECOMP_DMA_COPYREFS"));
-        CDma::Flatten(MEM, RD32(ch + 0x30), g_dmaSegs, g_dmaCopy, [](const uint8_t *p, size_t n) {
-            return !copyRefs && g_vertex.InModelPackets(p, n);
-        });
-        g_dmaCopyNs += SDL_GetTicksNS() - c0;
-        g_dmaJob = {RD32(ch), shot};
-        g_dmaPending = true;
-        g_dmaCv.notify_all();
-    } else
-#endif
-    CDma::Send(idx, MEM, RD32(ch + 0x30), RD32(ch), shot);
+    SubmitChain(idx, RD32(ch + 0x30), RD32(ch), shot);
     g_renderNs += SDL_GetTicksNS() - r0;
     g_renderInstr += rt_thread_instructions() - i0;
     WR32(ch, RD32(ch) & ~0x100u);
@@ -460,7 +360,7 @@ static uint64_t g_tickLateNs, g_tickPeriodNs;  // how late the current tick star
 // period): the game thread's work over the ticks of a frame (it includes waiting for the DMA and
 // render threads when they fall behind), the DMA thread's last chain, and the renderer's slowest
 // stage (CGraphic::FrameLoadNs: list thread, render thread + waiting for the GPU).
-static constexpr int kLoadFrame = 525;
+#include "frame_clock.h"
 static bool g_ddAuto;
 static uint32_t g_ddLoadSum, g_ddLoadMax, g_ddLoadTicks;     // RECOMP_TRACE_TICKS
 static double g_ddPowSum;
@@ -468,23 +368,10 @@ static double g_ddPowSum;
 static void DrawLoadTick(uint64_t busyNs, uint64_t periodNs)
 {
     if (!g_ddAuto) return;
-    if (!periodNs) periodNs = 16666667;
-    static uint64_t ring[6];
-    static uint32_t n;
-    uint32_t k = SDL_min(g_drawInterval, 6u);
-    ring[n++ % 6] = busyNs;
-    uint64_t game = 0;
-    for (uint32_t i = 0; i < k; i++) game += ring[(n - 1 - i) % 6];
-    uint64_t frameNs = periodNs * k, stage = 0;
-#ifdef RECOMP_GL
-    stage = SDL_max((uint64_t)g_dmaChainNs, CGraphic::FrameLoadNs());
-#endif
-    uint64_t worst = SDL_max(game, stage);
-    uint32_t load = (uint32_t)SDL_min(worst * kLoadFrame / frameNs, (uint64_t)(8 * kLoadFrame));
-    // smoothed over ~16 ticks: single frames vary by a factor of two or more
-    static uint32_t smooth16;           // 16 x the smoothed load
-    smooth16 = smooth16 ? smooth16 - smooth16 / 16 + load : load * 16;
-    WR32(0x7ffc0018, smooth16 / 16);    // plan.SETTING_DD_LOAD
+    uint32_t load;
+    uint64_t game;
+    uint32_t average = FrameLoad(busyNs, periodNs, g_drawInterval, RenderLoadNs(), load, game);
+    WR32(0x7ffc0018, average);    // plan.SETTING_DD_LOAD
     g_ddLoadSum += load;
     g_ddLoadMax = SDL_max(g_ddLoadMax, load);
     g_ddLoadTicks++;
@@ -503,7 +390,7 @@ static void DrawLoadTick(uint64_t busyNs, uint64_t periodNs)
 #else
         uint64_t dma = 0, gfx = 0;
 #endif
-        fprintf(stderr, "dd t=%.2f load %u smoothed %u (game %.1f dma %.1f gfx %.1f ms) pow %.3f speed %.2f\n", TickMs() / 1000.0, load, smooth16 / 16,
+        fprintf(stderr, "dd t=%.2f load %u smoothed %u (game %.1f dma %.1f gfx %.1f ms) pow %.3f speed %.2f\n", TickMs() / 1000.0, load, average,
                 game / 1e6, dma / 1e6, gfx / 1e6, pow, speed);
     }
 }
@@ -547,25 +434,7 @@ static void TraceTasks()
 NATIVE N_004075a0(void)
 {
     static int skipped;
-    static uint32_t sinceDraw;
-    if (++sinceDraw < g_drawInterval) RT_RETURN(0, 0);     // between maxfps frames: logic only
-    bool draw = !(g_frameskipMax > 0 && g_tickPeriodNs && g_tickLateNs > g_tickPeriodNs && skipped < g_frameskipMax);
-    // test hook: RECOMP_FORCE_SKIP=<n> skips n frames after every drawn one (a slow device's pattern)
-    static const int forced = getenv("RECOMP_FORCE_SKIP") ? atoi(getenv("RECOMP_FORCE_SKIP")) : 0;
-    if (forced > 0) draw = skipped >= forced;
-#ifdef RECOMP_GL
-    // GL render thread still drawing the previous frame: skip this one unless it should be done by
-    // the time this frame is built (the game thread then waits a few ms at EndFrame, which keeps
-    // the render thread busy: frames every ~37 ms instead of every third tick, 50 ms). Long waits
-    // (a scenery change's uploads take a few hundred ms on Mali) are skipped however long they
-    // last; nothing in the game reads the skip counter but this limiter.
-    else if (draw && g_frameskipMax > 0) {
-        static const uint64_t aheadNs = (uint64_t)((getenv("RECOMP_GL_AHEAD_MS") ? atof(getenv("RECOMP_GL_AHEAD_MS")) : 10.0) * 1e6);
-        if (CGraphic::FrameBusyNs() > aheadNs) draw = false;
-    }
-#endif
-    if (draw) { skipped = 0; sinceDraw = 0; }
-    else { skipped++; g_framesSkipped++; }
+    bool draw = FrameDue(g_drawInterval, g_frameskipMax, g_tickPeriodNs, g_tickLateNs, skipped, g_framesSkipped);
     WR32(0x670ad8, (uint32_t)skipped);          // frames skipped so far
     RT_RETURN(draw ? 1 : 0, 0);
 }
@@ -574,103 +443,6 @@ NATIVE N_004075a0(void)
 // Window, WinMain and the message loop
 
 NATIVE N_00406f70(void) { RT_RETURN(1, 0); }       // CreateMainWindow: the host created the window
-
-// Windows virtual-key code for an SDL scancode (0 = none)
-static uint8_t VirtualKey(SDL_Scancode s)
-{
-    if (s >= SDL_SCANCODE_A && s <= SDL_SCANCODE_Z) return (uint8_t)('A' + (s - SDL_SCANCODE_A));
-    if (s >= SDL_SCANCODE_1 && s <= SDL_SCANCODE_9) return (uint8_t)('1' + (s - SDL_SCANCODE_1));
-    if (s == SDL_SCANCODE_0) return '0';
-    if (s >= SDL_SCANCODE_F1 && s <= SDL_SCANCODE_F12) return (uint8_t)(0x70 + (s - SDL_SCANCODE_F1));
-    if (s >= SDL_SCANCODE_KP_1 && s <= SDL_SCANCODE_KP_9) return (uint8_t)(0x61 + (s - SDL_SCANCODE_KP_1));
-    switch (s) {
-    case SDL_SCANCODE_KP_0: return 0x60;
-    case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: return 0x0d;
-    case SDL_SCANCODE_ESCAPE: return 0x1b;
-    case SDL_SCANCODE_SPACE: return 0x20;
-    case SDL_SCANCODE_TAB: return 0x09;
-    case SDL_SCANCODE_BACKSPACE: return 0x08;
-    case SDL_SCANCODE_LEFT: return 0x25;
-    case SDL_SCANCODE_UP: return 0x26;
-    case SDL_SCANCODE_RIGHT: return 0x27;
-    case SDL_SCANCODE_DOWN: return 0x28;
-    case SDL_SCANCODE_LSHIFT: case SDL_SCANCODE_RSHIFT: return 0x10;
-    case SDL_SCANCODE_LCTRL: case SDL_SCANCODE_RCTRL: return 0x11;
-    case SDL_SCANCODE_LALT: case SDL_SCANCODE_RALT: return 0x12;
-    case SDL_SCANCODE_INSERT: return 0x2d;
-    case SDL_SCANCODE_DELETE: return 0x2e;
-    case SDL_SCANCODE_HOME: return 0x24;
-    case SDL_SCANCODE_END: return 0x23;
-    case SDL_SCANCODE_PAGEUP: return 0x21;
-    case SDL_SCANCODE_PAGEDOWN: return 0x22;
-    case SDL_SCANCODE_COMMA: return 0xbc;
-    case SDL_SCANCODE_PERIOD: return 0xbe;
-    case SDL_SCANCODE_MINUS: return 0xbd;
-    case SDL_SCANCODE_EQUALS: return 0xbb;
-    case SDL_SCANCODE_SEMICOLON: return 0xba;
-    case SDL_SCANCODE_SLASH: return 0xbf;
-    default: return 0;
-    }
-}
-
-// Gamepads act as keyboards (the game's keyboard layout, see docs/DEVELOPMENT.md): d-pad/left stick =
-// arrows, A/Start = Return, B/Back = Escape, X = Space, shoulders = PageUp/PageDown,
-// triggers = Home/End. Start+Back quits (handhelds have no keyboard), R3 takes a screenshot, Y
-// (unused by the game's layout) opens the options menu (*menu, host/overlay.cpp).
-static void GamepadKeys(uint8_t *keys, bool *menu)
-{
-    int count = 0;
-    SDL_JoystickID *ids = SDL_GetGamepads(&count);
-    for (int i = 0; i < count; i++) {
-        SDL_Gamepad *pad = SDL_GetGamepadFromID(ids[i]);
-        if (!pad) continue;
-        auto btn = [pad](SDL_GamepadButton b) { return SDL_GetGamepadButton(pad, b); };
-        auto axis = [pad](SDL_GamepadAxis a) { return SDL_GetGamepadAxis(pad, a); };
-        struct { bool on; uint8_t vk; } map[] = {
-            {btn(SDL_GAMEPAD_BUTTON_DPAD_LEFT) || axis(SDL_GAMEPAD_AXIS_LEFTX) < -16000, 0x25},
-            {btn(SDL_GAMEPAD_BUTTON_DPAD_UP) || axis(SDL_GAMEPAD_AXIS_LEFTY) < -16000, 0x26},
-            {btn(SDL_GAMEPAD_BUTTON_DPAD_RIGHT) || axis(SDL_GAMEPAD_AXIS_LEFTX) > 16000, 0x27},
-            {btn(SDL_GAMEPAD_BUTTON_DPAD_DOWN) || axis(SDL_GAMEPAD_AXIS_LEFTY) > 16000, 0x28},
-            {btn(SDL_GAMEPAD_BUTTON_SOUTH) || btn(SDL_GAMEPAD_BUTTON_START), 0x0d},
-            {btn(SDL_GAMEPAD_BUTTON_EAST) || btn(SDL_GAMEPAD_BUTTON_BACK), 0x1b},
-            {btn(SDL_GAMEPAD_BUTTON_WEST), 0x20},
-            {btn(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER), 0x21},
-            {btn(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER), 0x22},
-            {axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 16000, 0x24},
-            {axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 16000, 0x23},
-        };
-        for (auto &m : map) if (m.on) keys[m.vk] = 0x80;
-        if (btn(SDL_GAMEPAD_BUTTON_NORTH)) *menu = true;
-        // right stick click: one screenshot (snapshot/*.bmp next to the program), like F12
-        static bool r3Prev;
-        bool r3 = btn(SDL_GAMEPAD_BUTTON_RIGHT_STICK);
-        if (r3 && !r3Prev) {
-            g_shotPending = true;
-            CGraphic::m_Config.snapshot = 1;
-        }
-        r3Prev = r3;
-        if (btn(SDL_GAMEPAD_BUTTON_START) && btn(SDL_GAMEPAD_BUTTON_BACK)) {
-            fprintf(stderr, "quit (Start+Back)\n");
-            rt_profile_dump();
-            _exit(0);
-        }
-    }
-    SDL_free(ids);
-}
-
-// Waits until the next tick. SDL_DelayPrecise sleeps in 1 ms steps and spins through the last
-// one: on the handhelds that was most of the main thread's CPU time (heat, and the RK3326 then
-// clocks down). One sleep is accurate to ~0.1 ms on Linux, which is plenty (the display paces
-// the frames); elsewhere SDL's precise delay.
-static void DelayTick(uint64_t ns)
-{
-#ifdef __linux__
-    struct timespec ts = {(time_t)(ns / 1000000000ull), (long)(ns % 1000000000ull)};
-    while (nanosleep(&ts, &ts) != 0 && errno == EINTR) {}
-#else
-    SDL_DelayPrecise(ns);
-#endif
-}
 
 // 0x4074a0: runs on the main thread until the program quits. The original pumped Windows
 // messages and, when idle, copied the keyboard state to 0x6708e0, ran the vsync/pad hook
@@ -705,7 +477,11 @@ NATIVE N_004074a0(void)
         const bool *state = SDL_GetKeyboardState(&n);
         for (int s = 0; s < n; s++)
             if (state[s]) if (uint8_t vk = VirtualKey((SDL_Scancode)s)) keys[vk] = 0x80;
-        GamepadKeys(keys, &menuButton);
+        if (GamepadKeys(keys, &menuButton, g_shotPending)) {
+            rt_profile_dump();
+            _exit(0);
+        }
+        if (g_shotPending) CGraphic::m_Config.snapshot = 1;
         g_snapshotKey = state[SDL_SCANCODE_F12];
         // test hook: RECOMP_EXIT_AFTER=<seconds> (tick time) quits; PGO builds write their
         // profile first (an alarm signal would kill the process before it does)
@@ -772,19 +548,7 @@ NATIVE N_004074a0(void)
         uint64_t e0 = SDL_GetTicksNS();
         rt_enter();
         Phase(1, e0);
-        // test hook: RECOMP_KEYS="ms:vk[:dur],..." presses virtual key vk (hex) at tick time ms for dur ms (100)
-        static const char *script = getenv("RECOMP_KEYS");
-        if (script) {
-            uint64_t now = TickMs();
-            for (const char *p = script; *p;) {
-                unsigned long at = strtoul(p, (char **)&p, 10), vk = 0, dur = 100;
-                if (*p == ':') vk = strtoul(p + 1, (char **)&p, 16);
-                if (*p == ':') dur = strtoul(p + 1, (char **)&p, 10);
-                if (vk < 256 && now >= at && now < at + dur) keys[vk] = 0x80;
-                while (*p && *p != ',') p++;
-                if (*p == ',') p++;
-            }
-        }
+        ApplyScriptedKeys(keys, TickMs());
         if (CACHED_ENV("RECOMP_TRACE_PAD")) {
             static uint64_t last;
             uint64_t now = SDL_GetTicks();
@@ -903,15 +667,7 @@ NATIVE N_004074a0(void)
         }
         uint64_t tickStart = SDL_GetTicksNS();
         g_framesThisTick = 0;
-        // test hook: RECOMP_GPUTEX="<sec>:<handle>" compares a managed texture's GPU and CPU copies
-        if (const char *gt = CACHED_ENV("RECOMP_GPUTEX")) {
-            static bool done;
-            if (!done && TickMs() / 1000.0 >= atof(gt)) {
-                done = true;
-                uint32_t h = (uint32_t)strtoul(strchr(gt, ':') + 1, nullptr, 0);
-                fprintf(stderr, "gputex %u: %d texels differ (frame serial %u)\n", h, CGraphic::DebugCompareManagedTexture(h, "build/gputex"), CGraphic::GetFrameSerial());
-            }
-        }
+        TraceGpuTexture(TickMs());
         g_tickCount++;
         // test hook: RECOMP_SUSPEND_TASK=<entry hex>@<s>[,...] keeps the game task with that entry
         // suspended (+0x0a, honoured by the scheduler 0x41ab70) from tick time s on
@@ -961,25 +717,12 @@ NATIVE N_004074a0(void)
 #endif
             }
         }
-        // test hook: RECOMP_TRACE_TICKSEQ: one char per tick (frames sent during it; '+' = tick
-        // took over 8 ms), with the gap since the previous tick when it exceeds 20 ms
-        static const bool seq = getenv("RECOMP_TRACE_TICKSEQ") != nullptr;
+        static const char *seq = getenv("RECOMP_TRACE_TICKSEQ");
         if (seq) {
-            static std::string line;
-            static uint64_t prevTick;
-            uint64_t end = SDL_GetTicksNS();
-            if (prevTick && tickStart - prevTick > 20000000) line += "[" + std::to_string((tickStart - prevTick) / 1000000) + "]";
-            prevTick = tickStart;
             static uint32_t prevFlips;
             uint32_t flips = RD32(0x758364);
-            // frames sent / flips (limiter calls) / limiter skip counter
-            if (CACHED_ENV("RECOMP_TRACE_TICKSEQ")[0] == '2')
-                line += std::to_string(g_framesThisTick) + "/" + std::to_string(flips - prevFlips) + "/" + std::to_string(RD32(0x670ad8)) + " ";
-            else
-                line += (char)('0' + SDL_min(g_framesThisTick, 9u));
+            TraceTickSequence(seq, tickStart, g_framesThisTick, flips - prevFlips, RD32(0x670ad8));
             prevFlips = flips;
-            if (end - tickStart > 8000000) line += "+" + std::to_string((end - tickStart) / 1000000);
-            if (line.size() >= 120) { fprintf(stderr, "ticks %s\n", line.c_str()); line.clear(); }
         }
         if (RD32(0x5eb6f8)) rt_event_set(RD32(0x5eb6f0));
     }
@@ -1177,30 +920,6 @@ static std::string PrefDir()
     return d;
 }
 
-static std::string LoadSavedGameDir()
-{
-    std::string line, path = PrefDir() + "/game.ini";
-    if (FILE *f = fopen(path.c_str(), "r")) {
-        char buf[4096];
-        while (fgets(buf, sizeof(buf), f)) {
-            line = buf;
-            while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) line.pop_back();
-            if (line.rfind("gamedir=", 0) == 0) { fclose(f); return line.substr(8); }
-        }
-        fclose(f);
-    }
-    return "";
-}
-
-static void SaveGameDir(const std::string &dir)
-{
-    std::string path = PrefDir() + "/game.ini";
-    if (FILE *f = fopen(path.c_str(), "w")) {
-        fprintf(f, "gamedir=%s\n", dir.c_str());
-        fclose(f);
-    }
-}
-
 static bool IsDir(const std::string &p) { struct stat st; return stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode); }
 
 // perfect.exe, or perfect2.exe (the name earlier versions of this port used) when only that one
@@ -1215,42 +934,7 @@ static std::string ExePath(const std::string &dir)
 }
 
 // Empty if the folder can be used, otherwise a message for the player.
-#if defined(RECOMP_GL) && !defined(__APPLE__)
-// SDL loads libGLESv2.so.2 / libEGL.so.1. On handheld firmwares those can be the wrong library:
-// ArkOS (RK3326) has libEGL.so.1 as the glvnd dispatcher, which ends up in Mesa and fails on the
-// Mali GPU, while libEGL.so / libGLESv2.so point at the vendor driver libMali.so. So the vendor
-// driver is tried first, then the usual names; the first library that loads and has the entry
-// point is passed to SDL (unless SDL_OPENGL_LIBRARY / SDL_EGL_LIBRARY are set).
-static void PickGLLibraries()
-{
-    // Desktop sessions (X11, Wayland) have consistent libraries, and SDL's X11 GLX path needs
-    // libGL, not libGLESv2: only the console (KMSDRM) handhelds need the choice below.
-    if ((getenv("DISPLAY") && *getenv("DISPLAY")) || (getenv("WAYLAND_DISPLAY") && *getenv("WAYLAND_DISPLAY"))) return;
-    static const char *const dirs[] = {"", "/usr/lib/aarch64-linux-gnu/", "/usr/lib64/", "/usr/lib/",
-                                       "/usr/local/lib/", "/usr/lib/mali/"};
-    auto pick = [&](const char *hint, std::initializer_list<const char *> names, const char *symbol) {
-        if (SDL_GetHint(hint)) { fprintf(stderr, "gl: %s=%s (from environment)\n", hint, SDL_GetHint(hint)); return; }
-        for (const char *dir : dirs)
-            for (const char *name : names) {
-                std::string path = std::string(dir) + name;
-                if (*dir && access(path.c_str(), F_OK) != 0) continue;
-                SDL_SharedObject *h = SDL_LoadObject(path.c_str());
-                if (!h) { if (*dir) fprintf(stderr, "gl: %s: %s\n", path.c_str(), SDL_GetError()); continue; }
-                bool ok = SDL_LoadFunction(h, symbol) != nullptr;
-                SDL_UnloadObject(h);
-                if (!ok) { fprintf(stderr, "gl: %s has no %s\n", path.c_str(), symbol); continue; }
-                SDL_SetHint(hint, path.c_str());
-                fprintf(stderr, "gl: %s=%s\n", hint, path.c_str());
-                return;
-            }
-        fprintf(stderr, "gl: no library with %s found\n", symbol);
-    };
-    pick(SDL_HINT_OPENGL_LIBRARY, {"libMali.so", "libmali.so", "libmali.so.1", "libGLESv2.so.2", "libGLESv2.so"},
-         "glDrawArrays");
-    pick(SDL_HINT_EGL_LIBRARY, {"libMali.so", "libmali.so", "libmali.so.1", "libEGL.so.1", "libEGL.so"},
-         "eglChooseConfig");
-}
-#endif
+
 
 static std::string CheckGameDir(const std::string &dir, const std::string &exe)
 {
@@ -1282,18 +966,7 @@ static std::string CheckGameDirForLauncher(const std::string &dir, const std::st
     return CheckGameDir(dir, ExeFor(dir, exePath));
 }
 
-#ifdef RECOMP_JIT
-// the settings window prepares the game code for the chosen exe (host/jit.cpp)
-static const LauncherPrepare kPrepare = {
-    [](const std::string &dir, const std::string &exePath) { rt_jit_start(ExeFor(dir, exePath).c_str()); },
-    [](const std::string &dir, const std::string &exePath, std::string &text) {
-        char buf[256];
-        int state = rt_jit_poll(ExeFor(dir, exePath).c_str(), buf, sizeof buf);
-        text = buf;
-        return state;
-    },
-};
-#endif
+#include "prepare.h"
 
 #ifdef _WIN32
 extern "C" void rt_win_init(void);                   // host/os_win.c
@@ -1321,7 +994,7 @@ int main(int argc, char **argv)
         const char *e = getenv("DENGO_FINAL_DIR");
         if (e && *e) dir = e;
     }
-    if (dir.empty()) dir = LoadSavedGameDir();
+    if (dir.empty()) dir = LoadSavedGameDir(PrefDir());
 
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) { fprintf(stderr, "SDL_Init: %s\n", SDL_GetError()); return 1; }
 
@@ -1345,7 +1018,7 @@ int main(int argc, char **argv)
         if (!RunLauncher(ls, CheckGameDirForLauncher, prep)) return 0;
         SaveLauncherSettings(pref, ls);
         dir = ls.gameDir;
-        SaveGameDir(dir);
+        SaveGameDir(pref, dir);
         problem = CheckGameDir(dir, ExeFor(dir, ls.exePath));
     }
     if (!problem.empty()) {
@@ -1363,25 +1036,7 @@ int main(int argc, char **argv)
 #endif
 
     SDL_WindowFlags wflags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
-#ifdef RECOMP_GL
-    // GraphicGL.cpp: OpenGL ES 3.0 (desktop GL 3.3 core on macOS, for testing)
-#ifdef __APPLE__
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
-#else
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
-#endif
-    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);      // the scene has its own depth buffer
-    wflags |= SDL_WINDOW_OPENGL;
-#ifndef __APPLE__
-    PickGLLibraries();
-#endif
-#endif
+    wflags |= RendererWindowFlags();
     g_window = SDL_CreateWindow("Densha de GO! FINAL (recompiled)", 640, 480, wflags);
     if (!g_window) {
         fprintf(stderr, "SDL_CreateWindow: %s (video driver %s)\n", SDL_GetError(), SDL_GetCurrentVideoDriver());
